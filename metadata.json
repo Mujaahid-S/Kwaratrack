@@ -1,0 +1,6 @@
+{
+  "name": "KwaraTrack",
+  "description": "Mobile-first, voice-first civic issue reporting and public project tracking app for Kwara State, Nigeria.",
+  "requestFramePermissions": ["microphone", "camera", "geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

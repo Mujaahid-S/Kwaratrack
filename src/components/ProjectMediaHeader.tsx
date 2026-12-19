@@ -35,7 +35,7 @@ function getValidProjectMedia(project: KwaraProject): ProjectMediaItem[] {
 
 export function ProjectMediaHeader({
   project,
-  heightClass = 'h-40',
+  heightClass = 'aspect-video',
 }: ProjectMediaHeaderProps) {
   const mediaItems = getValidProjectMedia(project);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -86,6 +86,7 @@ export function ProjectMediaHeader({
           src={activeItem.url}
           alt={`${project.title} — ${project.lga}, Kwara State`}
           loading="lazy"
+          decoding="async"
           referrerPolicy="no-referrer"
           onError={() =>
             setFailedUrls((prev) => ({ ...prev, [activeItem.url]: true }))
@@ -140,7 +141,7 @@ export function ProjectMediaHeader({
               )
             }
             aria-label="Previous project media"
-            className="absolute left-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-slate-950/70 hover:bg-slate-950 text-white flex items-center justify-center cursor-pointer transition-colors"
+            className="absolute left-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-slate-950/70 hover:bg-slate-950 text-white flex items-center justify-center cursor-pointer transition-[transform,background-color] duration-150 ease-out active:scale-[0.95]"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
@@ -150,7 +151,7 @@ export function ProjectMediaHeader({
               setActiveIndex((prev) => (prev + 1) % mediaItems.length)
             }
             aria-label="Next project media"
-            className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-slate-950/70 hover:bg-slate-950 text-white flex items-center justify-center cursor-pointer transition-colors"
+            className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-slate-950/70 hover:bg-slate-950 text-white flex items-center justify-center cursor-pointer transition-[transform,background-color] duration-150 ease-out active:scale-[0.95]"
           >
             <ChevronRight className="w-4 h-4" />
           </button>

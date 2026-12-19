@@ -1,9 +1,12 @@
 import { GoogleGenAI, type Part } from '@google/genai';
 import { KWARA_LGAS, KWARA_MDAS } from '../src/shared/kwaraData.ts';
 import {
+  NO_SPEECH_CITIZEN_REPLY,
+  isSilentWavBase64,
   parseAndNormalizeTriageJson,
   safeParseJsonObject,
 } from '../src/shared/triageUtils.ts';
+import { ensurePlayableGeminiAudio } from '../src/shared/ttsUtils.ts';
 import type {
   CivicReport,
   GuideLanguageCode,
@@ -15,11 +18,15 @@ import type {
 const PRIMARY_TRIAGE_MODEL = 'gemini-3.5-flash-lite';
 const FALLBACK_TRIAGE_MODEL = 'gemini-3.8-flash';
 
-const PRIMARY_TTS_MODEL = 'gemini-3.8-flash-tts';
-const FALLBACK_TTS_MODEL = 'gemini-3.8-flash-lite-tts';
+const TTS_MODEL_CASCADE = [
+  'gemini-3.8-flash-tts',
+  'gemini-3.8-flash-lite-tts',
+  'gemini-2.5-flash-preview-tts',
+] as const;
 
 let activeTriageModel = PRIMARY_TRIAGE_MODEL;
-let activeTtsModel = PRIMARY_TTS_MODEL;
+const ttsModelCooldownUntil = new Map<string, number>();
+const TTS_RATE_LIMIT_COOLDOWN_MS = 10 * 60 * 1000;
 
 let cachedAiClient: GoogleGenAI | null = null;
 let cachedAudioAiClient: GoogleGenAI | null = null;
@@ -260,58 +267,74 @@ function isRateLimitError(err: unknown): boolean {
 }
 
 export async function synthesizeCitizenSpeech(
-  text: string,
-  modelOverride?: string,
-  hasRetriedFallback = false
+  text: string
 ): Promise<{ audioBase64: string; mimeType: string; model: string }> {
   const audioAi = getAudioGeminiClient();
-  const modelToUse = modelOverride || activeTtsModel;
+  const now = Date.now();
 
-  try {
-    const interaction = await audioAi.interactions.create({
-      model: modelToUse,
-      input: text,
-      response_format: { type: 'audio' },
-      generation_config: {
-        speech_config: [
-          {
-            voice: 'Aoede',
+  const readyModels = TTS_MODEL_CASCADE.filter(
+    (model) => (ttsModelCooldownUntil.get(model) ?? 0) <= now
+  );
+  const candidates =
+    readyModels.length > 0 ? readyModels : [...TTS_MODEL_CASCADE];
+
+  let lastError: unknown = null;
+
+  for (const modelToUse of candidates) {
+    try {
+      const interaction = await audioAi.interactions.create(
+        {
+          model: modelToUse,
+          input: text,
+          response_format: { type: 'audio' },
+          generation_config: {
+            speech_config: [
+              {
+                voice: 'Aoede',
+              },
+            ],
           },
-        ],
-      },
-      store: false,
-    });
+          store: false,
+        },
+        {
+          retries: { strategy: 'none' },
+          timeout_ms: 15_000,
+        } as unknown as Parameters<typeof audioAi.interactions.create>[1]
+      );
 
-    const audio = interaction.output_audio;
-    if (!audio?.data) {
-      throw new GeminiTriageError('No audio returned by Gemini TTS.', 502, true);
-    }
+      const audio = interaction.output_audio;
+      if (!audio?.data) {
+        throw new GeminiTriageError('No audio returned by Gemini TTS.', 502, true);
+      }
 
-    return {
-      audioBase64: audio.data,
-      mimeType: audio.mime_type || 'audio/wav',
-      model: modelToUse,
-    };
-  } catch (err) {
-    if (modelToUse !== FALLBACK_TTS_MODEL && isModelUnavailable404(err)) {
-      activeTtsModel = FALLBACK_TTS_MODEL;
-      return synthesizeCitizenSpeech(text, FALLBACK_TTS_MODEL, hasRetriedFallback);
+      const normalized = ensurePlayableGeminiAudio(audio.data, audio.mime_type);
+      return {
+        audioBase64: normalized.audioBase64,
+        mimeType: normalized.mimeType,
+        model: modelToUse,
+      };
+    } catch (err) {
+      lastError = err;
+      if (isRateLimitError(err) || isModelUnavailable404(err)) {
+        ttsModelCooldownUntil.set(modelToUse, Date.now() + TTS_RATE_LIMIT_COOLDOWN_MS);
+        continue;
+      }
+      if (isTransientServerError(err)) {
+        continue;
+      }
+      throw classifyGeminiSdkError(err);
     }
-    if (
-      !hasRetriedFallback &&
-      (isTransientServerError(err) || isRateLimitError(err))
-    ) {
-      const altModel =
-        modelToUse === PRIMARY_TTS_MODEL ? FALLBACK_TTS_MODEL : PRIMARY_TTS_MODEL;
-      return synthesizeCitizenSpeech(text, altModel, true);
-    }
-    throw classifyGeminiSdkError(err);
   }
+
+  throw classifyGeminiSdkError(
+    lastError ?? new GeminiTriageError('Gemini TTS unavailable.', 503, true)
+  );
 }
 
 export async function analyzeCitizenSubmission(params: {
   text?: string;
   audioBase64Wav?: string;
+  audioMimeType?: string;
   photoDataUrl?: string | null;
   photoDataUrls?: string[];
   detectedLga: KwaraLga;
@@ -319,6 +342,36 @@ export async function analyzeCitizenSubmission(params: {
   linkedProjectTitle?: string | null;
   activeReports: CivicReport[];
 }): Promise<TriageResult> {
+  // Deterministic server-side silent WAV guard: prevents hallucinating complaints on silent audio
+  const normalizedAudioMime = (params.audioMimeType || 'audio/wav').toLowerCase();
+  if (
+    !params.text?.trim() &&
+    params.audioBase64Wav &&
+    normalizedAudioMime === 'audio/wav' &&
+    isSilentWavBase64(params.audioBase64Wav)
+  ) {
+    return {
+      classification: 'Constructive',
+      intent: 'NO_SPEECH',
+      detected_lga: params.detectedLga,
+      detected_language: 'English',
+      transcript: '',
+      formal_summary: '',
+      display_summary: '',
+      translations: { en: '' },
+      photo_verification:
+        (params.photoDataUrls && params.photoDataUrls.length > 0) ||
+        params.photoDataUrl
+          ? 'Matched'
+          : 'No Photo',
+      photo_reason: null,
+      urgency: 'Low',
+      assigned_agency: 'Kwara House of Assembly Info Desk',
+      matched_existing_issue_id: null,
+      citizen_reply: NO_SPEECH_CITIZEN_REPLY,
+    };
+  }
+
   const existingIssuesContext = params.activeReports
     .map(
       (r) =>
@@ -328,6 +381,8 @@ export async function analyzeCitizenSubmission(params: {
 
   const systemPrompt = `You are KwaraTrack AI, the civic triage and de-escalation engine for Kwara State, Nigeria.
 Expect heavy Nigerian code-switching across English, Nigerian Pidgin, Yoruba, and Hausa (often mixed in one sentence).
+
+CRITICAL: Only transcribe words you actually hear in the audio. If the audio is silent, contains only clicks/breathing/background noise, or has no clear intelligible speech, NEVER invent a complaint, NEVER copy examples from this prompt, and NEVER guess an issue from ACTIVE_ISSUES. Return intent: "NO_SPEECH", transcript: "", formal_summary: "", matched_existing_issue_id: null, and citizen_reply: "We did not hear any clear speech in that recording. Please tap Speak and try again, or type your message below."
 
 CRITICAL NIGERIAN ENGLISH & PIDGIN CIVIC VOCABULARY RULES:
 - "light", "no light", "NEPA", "PHCN", "IBEDC", "transformer", "blackout", "wire" ALWAYS mean electricity / power supply -> ALWAYS assign to "Ministry of Energy (Power / IBEDC Liaison)" (NEVER treat "light" as road or street lighting unless the citizen explicitly says "streetlight" or "solar streetlight").
@@ -341,22 +396,23 @@ You MUST return ONLY a valid JSON object with these EXACT 14 keys:
    - "Constructive": calm/polite civic issue report or civic question.
    - "Heated (De-escalated)": angry, frustrated, or contains insults/profanity ("useless contractor", "foolish people", etc.) BUT describes a real local civic issue or actionable problem. Strip ALL insults in formal_summary, display_summary, and translations.
    - "Unconstructive": pure abuse, personal insults, spam, or trolling with NO actionable civic issue or civic question (e.g. "All of una na nonsense, thief everybody!").
-2. "intent": "REPORT_ISSUE" | "CIVIC_QUESTION" | "UNCONSTRUCTIVE"
+2. "intent": "REPORT_ISSUE" | "CIVIC_QUESTION" | "UNCONSTRUCTIVE" | "NO_SPEECH"
    - "REPORT_ISSUE": actionable local infrastructure, electricity/power, utilities, traffic, waste, school, health, or project issue.
    - "CIVIC_QUESTION": question about permits, taxes, public services, registrations, or government procedures (e.g. tailoring shop permit -> KW-IRS / local permit guidance).
    - "UNCONSTRUCTIVE": pure abuse/trolling with no actionable issue or question.
+   - "NO_SPEECH": silent audio, clicks/breathing/background noise only, or unintelligible recording with no clear spoken words.
 3. "detected_lga": EXACT name from Kwara's 16 LGAs: ${KWARA_LGAS.join(', ')}.
    - Override the device/pinned LGA (${params.detectedLga}) if the citizen's speech/text names a Kwara town or LGA: Tanke/Oke Odo -> "Ilorin South", Lafiagi -> "Edu", Offa/Owode Market -> "Offa", Malete/Shao -> "Moro", Omu-Aran -> "Irepodun", Taiwo/Unity/Asa Dam -> "Ilorin West". Otherwise use "${params.detectedLga}".
 4. "detected_language": Concise label, e.g. "Pidgin / Yoruba Mix", "Yoruba", "English", "Hausa", "Pidgin".
 5. "transcript": Accurate transcription of the citizen's spoken audio or exact text submitted.
 6. "formal_summary": Calm, professional 1-2 sentence official English summary suitable for a government agency dashboard with ALL insults and anger stripped. Include any pinned landmark if helpful.
 7. "display_summary": Clean, everyday, easy-to-understand 1-2 sentence summary in the CITIZEN'S ORIGINAL SPOKEN/WRITTEN LANGUAGE (with any insults/profanity calmly removed) so everyday residents can read it naturally.
-8. "translations": Object with EXACTLY 4 simple, everyday plain-language keys:
+8. "translations": Object with EXACTLY 4 natural, everyday spoken Nigerian translations — NEVER literal word-for-word English translations! Reframe each report the way a real Nigerian resident naturally speaks:
    {
      "en": "Very simple everyday plain English (short words, easy for non-technical readers to understand).",
-     "yo": "Natural everyday Yorùbá translation of the report summary.",
-     "ha": "Natural everyday Hausa translation of the report summary.",
-     "pcm": "Natural everyday Nigerian Pidgin translation of the report summary."
+     "yo": "Warm, natural everyday spoken Yorùbá with proper diacritics (how a Kwara resident naturally explains it to a neighbour — NOT stiff textbook translation).",
+     "ha": "Warm, clean everyday spoken Hausa (clear everyday phrasing without obscure heavy terms so TTS reads it cleanly and naturally).",
+     "pcm": "Authentic everyday Nigerian Pidgin — NEVER literal English! Use real Naija Pidgin rhythm and expressions like 'don', 'dey', 'fit', 'make una', 'no get light', 'scatter', 'enter'. Example: instead of 'The big waste bin is full and spilling dirt', write 'Big dustbin for Taiwo-Unity junction don full scatter, dirt dey pour enter road where people dey pass!'"
    }
 9. "photo_verification": "Matched" | "Photo Mismatch" | "No Photo"
    - If NO photos are provided, return "No Photo".
@@ -366,12 +422,13 @@ You MUST return ONLY a valid JSON object with these EXACT 14 keys:
 12. "assigned_agency": EXACT match from these 10 Kwara MDAs:
    ${KWARA_MDAS.join(' | ')}
 13. "matched_existing_issue_id": Check the active issues list below. If intent is "REPORT_ISSUE" AND the citizen is reporting the SAME issue in the SAME LGA as an existing active issue, return that exact issue ID (e.g. "KWT-101") so their report boosts its priority instead of duplicating it. Otherwise return null.
-14. "citizen_reply": Warm, respectful, empathetic 2-sentence reply matching the citizen's spoken language/style (e.g. warm Pidgin/Yoruba mix if they spoke Pidgin/Yoruba, warm Yoruba if Yoruba, warm English if English).
+14. "citizen_reply": Warm, respectful, empathetic 2-sentence reply matching the citizen's spoken language/style — phrased the way an everyday Nigerian speaks (authentic Naija Pidgin if Pidgin, warm everyday Yorùbá if Yorùbá, clear everyday Hausa if Hausa, warm simple English if English; NEVER robotic literal translations).
    - GENERAL AGENCY & HONEST STATUS RULE FOR REPORT_ISSUE: NEVER name a specific ministry, MDA, or utility (do NOT mention Ministry of Energy, IBEDC, KWEPA, Ministry of Works, KWARTMA, etc.) in citizen_reply, and NEVER claim engineers or crews have already been dispatched. Instead, warmly tell the citizen their report has been uploaded to the KwaraTrack public log and routed to the relevant agency for review.
    - For CIVIC_QUESTION, directly answer their question helpfully in 2 sentences.
    - For UNCONSTRUCTIVE, gently invite them to share a specific location or civic issue so KwaraTrack can help.
+   - For NO_SPEECH, return: "We did not hear any clear speech in that recording. Please tap Speak and try again, or type your message below."
 
-Current Active Issues in Kwara State:
+ACTIVE_ISSUES (Current Active Issues in Kwara State):
 ${existingIssuesContext || '(None)'}
 
 Return strict raw JSON only.`;
@@ -407,7 +464,7 @@ Return strict raw JSON only.`;
     parts.push({
       inlineData: {
         data: params.audioBase64Wav,
-        mimeType: 'audio/wav',
+        mimeType: params.audioMimeType || 'audio/wav',
       },
     });
   }
@@ -506,9 +563,9 @@ const MAX_TRANSLATION_CACHE = 200;
 
 const TARGET_LANGUAGE_INSTRUCTIONS: Record<GuideLanguageCode, string> = {
   en: 'very simple, everyday plain English (short common words, clear for all residents)',
-  yo: 'natural, everyday Yorùbá (clear and respectful, with proper diacritics)',
-  ha: 'natural, everyday Hausa (clear and easy to understand)',
-  pcm: 'natural, everyday Nigerian Pidgin (warm and easy to understand)',
+  yo: 'warm, natural everyday spoken Yorùbá with proper diacritics — reframe it the way a Kwara resident naturally talks to a neighbour, NEVER a stiff word-for-word translation of English',
+  ha: 'warm, clean everyday spoken Hausa — reframe it naturally for clear everyday speech and TTS clarity, avoiding obscure heavy terms and NEVER doing a rigid word-for-word English translation',
+  pcm: 'authentic, everyday Nigerian Pidgin — NEVER literal word-for-word English! Reframe naturally using everyday Naija Pidgin expressions like "don", "dey", "fit", "make una", "no get light", "scatter", "enter". Example: instead of "The big waste bin is full and spilling dirt", say "Big dustbin for Taiwo-Unity junction don full scatter, dirt dey pour enter road where people dey pass!"',
 };
 
 export async function translatePlainLanguage(
@@ -522,9 +579,10 @@ export async function translatePlainLanguage(
     return { translatedText: cached, cached: true };
   }
 
-  const systemPrompt = `You are KwaraTrack Plain-Language Translator for Kwara State, Nigeria.
-Translate or simplify the given civic text into ${TARGET_LANGUAGE_INSTRUCTIONS[targetLang]}.
-Keep place names (like Tanke, Lafiagi, Offa, Taiwo, Ilorin) and ticket IDs intact.
+  const systemPrompt = `You are KwaraTrack Natural Nigerian Translator for Kwara State, Nigeria.
+Reframe the given civic text into ${TARGET_LANGUAGE_INSTRUCTIONS[targetLang]}.
+CRITICAL: Do NOT translate word-for-word from English. Capture the exact meaning, location, and urgency in the warm, authentic everyday way Nigerian speakers actually talk.
+Keep place names (like Tanke, Lafiagi, Offa, Taiwo-Unity, Ilorin) and ticket IDs intact.
 Keep it concise (1-3 clear sentences). Never add extra ministries or fabricated claims.
 Return strict JSON ONLY:
 { "translated_text": "..." }`;

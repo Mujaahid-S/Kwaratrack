@@ -18,6 +18,7 @@ import type {
   AchievementMonth,
   GuideLanguageCode,
   KwaraLga,
+  VoicePlaybackMeta,
 } from '../shared/types.ts';
 import type { PlaybackPhase } from '../utils/speech.ts';
 import { ListenLanguageButton } from './ListenLanguageButton.tsx';
@@ -28,6 +29,7 @@ interface AchievementLedgerProps {
   speakingLedgerKey: string | null;
   ledgerPlaybackPhase: PlaybackPhase;
   speakingLedgerLang: GuideLanguageCode | null;
+  ledgerVoiceMeta?: VoicePlaybackMeta | null;
   onSpeakLedgerInLanguage: (
     key: string,
     englishText: string,
@@ -42,6 +44,7 @@ export function AchievementLedger({
   speakingLedgerKey,
   ledgerPlaybackPhase,
   speakingLedgerLang,
+  ledgerVoiceMeta = null,
   onSpeakLedgerInLanguage,
   onStopSpeakLedger,
 }: AchievementLedgerProps) {
@@ -110,13 +113,13 @@ export function AchievementLedger({
               />
             </div>
             <div className="min-w-0">
-              <p className="font-display font-bold text-[15px] sm:text-base text-slate-900 leading-snug tabular-nums whitespace-nowrap">
-                {filtered.length}{' '}
+              <p className="font-display font-bold text-[15px] sm:text-base text-slate-900 leading-snug tabular-nums truncate">
+                {filtered.length > 999 ? '999+' : filtered.length}{' '}
                 {filtered.length === 1
                   ? 'Verified Delivery'
                   : 'Verified Deliveries'}
               </p>
-              <p className="text-xs text-slate-500 mt-0.5 whitespace-nowrap">
+              <p className="text-xs text-slate-500 mt-0.5 truncate">
                 {activeScopeSubtitle}
               </p>
             </div>
@@ -127,6 +130,7 @@ export function AchievementLedger({
             align="right"
             playbackPhase={isSummaryTarget ? ledgerPlaybackPhase : 'idle'}
             activeLanguage={isSummaryTarget ? speakingLedgerLang : null}
+            voiceMeta={isSummaryTarget ? ledgerVoiceMeta : null}
             ariaLabel="Listen to verified deliveries summary"
             stopAriaLabel="Stop achievements summary audio"
             onSelectLanguage={(lang) =>
@@ -198,7 +202,7 @@ export function AchievementLedger({
             onChange={(e) =>
               setSelectedMonth(e.target.value as 'All' | AchievementMonth)
             }
-            className="w-full min-h-[44px] pl-8 pr-8 rounded-xl border border-slate-200/90 bg-white text-xs font-semibold text-slate-800 appearance-none focus:outline-none focus:border-[#047857]"
+            className="w-full min-h-[44px] pl-8 pr-8 rounded-xl border border-slate-200/90 bg-white text-[16px] sm:text-xs font-semibold text-slate-800 appearance-none focus:outline-none focus:border-[#047857]"
           >
             <option value="All">All Months</option>
             {ACHIEVEMENT_MONTHS.map((m) => (
@@ -264,7 +268,7 @@ export function AchievementLedger({
               setSelectedYear('All');
               setSelectedMonth('All');
             }}
-            className="min-h-[48px] px-5 rounded-xl bg-[#047857] hover:bg-[#065F46] text-white text-xs font-semibold cursor-pointer transition-colors"
+            className="min-h-[48px] px-5 rounded-xl bg-[#047857] hover:bg-[#065F46] text-white text-xs font-semibold cursor-pointer transition-[transform,background-color] duration-150 ease-out active:scale-[0.97]"
           >
             Show All Deliveries
           </button>
@@ -331,16 +335,19 @@ export function AchievementLedger({
 
                 {/* Stamped Photo Proof */}
                 {validPhotoUrl && (
-                  <img
-                    src={validPhotoUrl}
-                    alt={`Verified field photo for ${item.title}`}
-                    referrerPolicy="no-referrer"
-                    loading="lazy"
-                    onError={(e) => {
-                      e.currentTarget.style.display = 'none';
-                    }}
-                    className="w-full h-36 object-cover rounded-xl border border-slate-200/80 bg-slate-100"
-                  />
+                  <div className="w-full aspect-video rounded-xl overflow-hidden border border-slate-200/80 bg-slate-100">
+                    <img
+                      src={validPhotoUrl}
+                      alt={`Verified field photo for ${item.title}`}
+                      referrerPolicy="no-referrer"
+                      loading="lazy"
+                      decoding="async"
+                      onError={(e) => {
+                        e.currentTarget.style.display = 'none';
+                      }}
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
                 )}
 
                 {/* Bottom row: Citizen verifications + 4-Language Listen button */}
@@ -351,7 +358,10 @@ export function AchievementLedger({
                       aria-hidden="true"
                     />
                     <span className="truncate">
-                      Verified by {item.citizen_verifications}{' '}
+                      Verified by{' '}
+                      {item.citizen_verifications > 999
+                        ? '999+'
+                        : item.citizen_verifications}{' '}
                       {item.citizen_verifications === 1 ? 'citizen' : 'citizens'}
                     </span>
                   </p>
@@ -361,6 +371,7 @@ export function AchievementLedger({
                     align="right"
                     playbackPhase={isCardTarget ? ledgerPlaybackPhase : 'idle'}
                     activeLanguage={isCardTarget ? speakingLedgerLang : null}
+                    voiceMeta={isCardTarget ? ledgerVoiceMeta : null}
                     ariaLabel={`Listen to ${item.title}`}
                     stopAriaLabel={`Stop audio for ${item.title}`}
                     onSelectLanguage={(lang) =>

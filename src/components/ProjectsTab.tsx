@@ -14,6 +14,7 @@ import type {
   KwaraLga,
   KwaraProject,
   ProjectSector,
+  VoicePlaybackMeta,
 } from '../shared/types.ts';
 import type { PlaybackPhase } from '../utils/speech.ts';
 import { AchievementLedger } from './AchievementLedger.tsx';
@@ -31,6 +32,7 @@ interface ProjectsTabProps {
   speakingLedgerKey: string | null;
   ledgerPlaybackPhase: PlaybackPhase;
   speakingLedgerLang: GuideLanguageCode | null;
+  ledgerVoiceMeta?: VoicePlaybackMeta | null;
   onClearFocusedProject: () => void;
   onReportProject: (project: KwaraProject) => void;
   onToggleConfirmProject: (projectId: string) => void;
@@ -53,6 +55,7 @@ export function ProjectsTab({
   speakingLedgerKey,
   ledgerPlaybackPhase,
   speakingLedgerLang,
+  ledgerVoiceMeta = null,
   onClearFocusedProject,
   onReportProject,
   onToggleConfirmProject,
@@ -140,7 +143,7 @@ export function ProjectsTab({
                 : 'bg-slate-200/80 text-slate-600'
             }`}
           >
-            {achievements.length}
+            {achievements.length > 999 ? '999+' : achievements.length}
           </span>
         </button>
       </div>
@@ -152,6 +155,7 @@ export function ProjectsTab({
           speakingLedgerKey={speakingLedgerKey}
           ledgerPlaybackPhase={ledgerPlaybackPhase}
           speakingLedgerLang={speakingLedgerLang}
+          ledgerVoiceMeta={ledgerVoiceMeta}
           onSpeakLedgerInLanguage={onSpeakLedgerInLanguage}
           onStopSpeakLedger={onStopSpeakLedger}
         />
@@ -247,7 +251,7 @@ export function ProjectsTab({
                   setScope('all');
                   setSector('All');
                 }}
-                className="min-h-[48px] px-5 rounded-xl bg-[#047857] hover:bg-[#065F46] text-white text-xs font-semibold cursor-pointer transition-colors"
+                className="min-h-[48px] px-5 rounded-xl bg-[#047857] hover:bg-[#065F46] text-white text-xs font-semibold cursor-pointer transition-[transform,background-color] duration-150 ease-out active:scale-[0.97]"
               >
                 View All 16 LGAs
               </button>
@@ -290,7 +294,7 @@ export function ProjectsTab({
                     }`}
                   >
                     {/* Real Nigerian Project Photo (or Agency-uploaded carousel) */}
-                    <ProjectMediaHeader project={project} heightClass="h-44" />
+                    <ProjectMediaHeader project={project} heightClass="aspect-video" />
 
                     <div className="p-5 space-y-4">
                       {/* Muted metadata + 1 understated status pill */}
@@ -358,16 +362,20 @@ export function ProjectsTab({
                                 [project.id]: !prev[project.id],
                               }));
                             }}
-                            className="w-full min-h-[44px] px-3 py-2.5 rounded-xl bg-emerald-50/80 hover:bg-emerald-100/70 border border-emerald-200/80 text-xs font-semibold text-[#047857] flex items-center justify-between gap-2 transition-colors duration-150 ease-out cursor-pointer"
+                            className="w-full min-h-[44px] px-3 py-2.5 rounded-xl bg-emerald-50/80 hover:bg-emerald-100/70 border border-emerald-200/80 text-xs font-semibold text-[#047857] flex items-center justify-between gap-2 transition-[transform,background-color] duration-150 ease-out active:scale-[0.98] cursor-pointer"
                           >
-                            <span className="inline-flex items-center gap-1.5">
+                            <span className="inline-flex items-center gap-1.5 min-w-0">
                               <FileText
                                 className="w-3.5 h-3.5 shrink-0"
                                 strokeWidth={1.9}
                                 aria-hidden="true"
                               />
-                              <span className="tabular-nums">
-                                Linked Reports ({linkedReports.length})
+                              <span className="tabular-nums truncate">
+                                Linked Reports (
+                                {linkedReports.length > 999
+                                  ? '999+'
+                                  : linkedReports.length}
+                                )
                               </span>
                             </span>
                             <ChevronDown
@@ -431,7 +439,7 @@ export function ProjectsTab({
                             onToggleConfirmProject(project.id);
                           }}
                           aria-label={`Verify progress on ${project.title}, currently ${progressCount} verifications`}
-                          className={`min-h-[48px] px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors duration-150 ease-out cursor-pointer ${
+                          className={`min-h-[48px] px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition-[transform,background-color,border-color,color] duration-150 ease-out active:scale-[0.97] cursor-pointer ${
                             hasConfirmedProgress
                               ? 'bg-[#047857] border-[#047857] text-white'
                               : 'bg-slate-50/80 border-slate-200/85 text-slate-800 hover:bg-emerald-50 hover:border-emerald-200'
@@ -444,7 +452,9 @@ export function ProjectsTab({
                           />
                           <span className="whitespace-nowrap tabular-nums">
                             {hasConfirmedProgress ? 'Verified' : 'Verify'}
-                            {progressCount > 0 ? ` · ${progressCount}` : ''}
+                            {progressCount > 0
+                              ? ` · ${progressCount > 999 ? '999+' : progressCount}`
+                              : ''}
                           </span>
                         </button>
 
@@ -455,7 +465,7 @@ export function ProjectsTab({
                             onReportProject(project);
                           }}
                           aria-label={`Report an issue on ${project.title}`}
-                          className="min-h-[48px] px-3 rounded-xl bg-emerald-50 hover:bg-emerald-100/80 border border-emerald-200/80 text-[#047857] text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors duration-150 ease-out cursor-pointer"
+                          className="min-h-[48px] px-3 rounded-xl bg-emerald-50 hover:bg-emerald-100/80 border border-emerald-200/80 text-[#047857] text-xs font-semibold flex items-center justify-center gap-1.5 transition-[transform,background-color] duration-150 ease-out active:scale-[0.97] cursor-pointer"
                         >
                           <Mic
                             className="w-4 h-4 shrink-0"

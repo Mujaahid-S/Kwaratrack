@@ -7,16 +7,30 @@
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
   }
 
-  html,
+  html {
+    overflow-x: clip;
+    overflow-y: visible;
+    height: auto;
+  }
+
   body {
     font-family: var(--font-body);
     color: #0F172A;
     background-color: #EDF0F5;
-    overflow-x: hidden;
+    overflow-x: clip;
+    overflow-y: visible;
+    min-height: 100dvh;
+    height: auto;
+    margin: 0;
     -webkit-tap-highlight-color: transparent;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
+  }
+
+  #root {
+    min-height: 100dvh;
+    overflow: visible;
   }
 
   h1, h2, h3, h4, .font-display {
@@ -25,6 +39,11 @@
 
   h1, h2, h3, h4 {
     text-wrap: balance;
+  }
+
+  :where(button, a, input, select, textarea, [role="tab"], [role="option"]) {
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
   }
 
   :where(button, a, input, select, textarea, [role="tab"], [role="option"]):focus-visible {

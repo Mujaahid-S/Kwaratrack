@@ -189,7 +189,7 @@ export function LgaModal({
           <button
             type="button"
             onClick={onRetryGps}
-            className="mt-3 w-full min-h-[44px] px-3.5 rounded-xl bg-emerald-50 hover:bg-emerald-100/80 border border-emerald-200/80 text-[#047857] text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            className="mt-3 w-full min-h-[44px] px-3.5 rounded-xl bg-emerald-50 hover:bg-emerald-100/80 border border-emerald-200/80 text-[#047857] text-xs font-semibold flex items-center justify-center gap-2 transition-[transform,background-color] duration-150 ease-out active:scale-[0.97] cursor-pointer"
           >
             <LocateFixed className="w-4 h-4 shrink-0" aria-hidden="true" />
             <span>
@@ -251,7 +251,7 @@ export function LgaModal({
               onFocus={handleMobileInputFocus}
               onChange={(e) => setDraftLandmark(e.target.value)}
               placeholder="e.g. Tanke Junction, Tippa Garage, Owode Market"
-              className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200/90 bg-slate-50/70 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#047857] focus:bg-white transition-colors scroll-mb-28"
+              className="w-full min-h-[48px] px-3.5 rounded-xl border border-slate-200/90 bg-slate-50/70 text-[16px] text-slate-900 placeholder:text-sm placeholder:text-slate-400 focus:outline-none focus:border-[#047857] focus:bg-white transition-colors scroll-mb-28"
             />
           </div>
 
@@ -289,7 +289,7 @@ export function LgaModal({
         </div>
 
         {/* Sticky Confirm Footer */}
-        <div className="px-5 py-3.5 border-t border-slate-200/80 bg-white shrink-0">
+        <div className="px-5 pt-3.5 pb-[calc(0.875rem+env(safe-area-inset-bottom))] border-t border-slate-200/80 bg-white shrink-0">
           <button
             type="button"
             onClick={() => {
@@ -302,7 +302,7 @@ export function LgaModal({
               });
               onClose();
             }}
-            className="w-full min-h-[48px] px-4 rounded-xl bg-[#047857] hover:bg-[#065F46] text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            className="w-full min-h-[48px] px-4 rounded-xl bg-[#047857] hover:bg-[#065F46] text-white text-sm font-semibold flex items-center justify-center gap-2 transition-[transform,background-color] duration-150 ease-out active:scale-[0.97] cursor-pointer"
           >
             <MapPin className="w-4 h-4 shrink-0" aria-hidden="true" />
             <span className="truncate">

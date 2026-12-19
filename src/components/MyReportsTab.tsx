@@ -17,6 +17,7 @@ import type {
   GuideLanguageCode,
   KwaraProject,
   ReportStatus,
+  VoicePlaybackMeta,
 } from '../shared/types.ts';
 import { requestPlainTranslation } from '../utils/api.ts';
 import { handleMobileInputFocus } from '../utils/mobileKeyboard.ts';
@@ -44,6 +45,7 @@ interface MyReportsTabProps {
   speakingReportId: string | null;
   reportPlaybackPhase: PlaybackPhase;
   speakingReportLang: GuideLanguageCode | null;
+  reportVoiceMeta?: VoicePlaybackMeta | null;
   onClearFocusedReport: () => void;
   onSpeakReportInLanguage: (
     report: CivicReport,
@@ -65,6 +67,7 @@ export function MyReportsTab({
   speakingReportId,
   reportPlaybackPhase,
   speakingReportLang,
+  reportVoiceMeta = null,
   onClearFocusedReport,
   onSpeakReportInLanguage,
   onStopSpeakReport,
@@ -238,12 +241,12 @@ export function MyReportsTab({
               onFocus={handleMobileInputFocus}
               onChange={(e) => setLookupInput(e.target.value)}
               placeholder="Tracking ID (e.g. KWT-101)"
-              className="w-full min-h-[48px] pl-10 pr-3.5 rounded-xl border border-slate-200/90 bg-white text-sm font-mono-data text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:outline-none focus:border-[#047857] scroll-mb-28"
+              className="w-full min-h-[48px] pl-10 pr-3.5 rounded-xl border border-slate-200/90 bg-white text-[16px] font-mono-data text-slate-900 placeholder:font-sans placeholder:text-sm placeholder:text-slate-400 focus:outline-none focus:border-[#047857] scroll-mb-28"
             />
           </div>
           <button
             type="submit"
-            className="min-h-[48px] px-5 rounded-xl bg-[#047857] hover:bg-[#065F46] text-white text-sm font-semibold shrink-0 transition-colors cursor-pointer"
+            className="min-h-[48px] px-5 rounded-xl bg-[#047857] hover:bg-[#065F46] text-white text-sm font-semibold shrink-0 transition-[transform,background-color] duration-150 ease-out active:scale-[0.97] cursor-pointer"
           >
             Track
           </button>
@@ -289,7 +292,7 @@ export function MyReportsTab({
           <button
             type="button"
             onClick={onGoToSpeak}
-            className="w-full min-h-[48px] px-4 rounded-xl bg-[#047857] hover:bg-[#065F46] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+            className="w-full min-h-[48px] px-4 rounded-xl bg-[#047857] hover:bg-[#065F46] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition-[transform,background-color] duration-150 ease-out active:scale-[0.97]"
           >
             <Mic className="w-4 h-4" aria-hidden="true" />
             <span>Speak a New Report</span>
@@ -338,7 +341,10 @@ export function MyReportsTab({
                         · <span className="font-medium text-slate-700">{report.lga}</span>
                       </p>
                       <p className="text-xs font-medium text-slate-500 tabular-nums">
-                        Me Too · {Math.max(1, report.confirmations)}
+                        Me Too ·{' '}
+                        {Math.max(1, report.confirmations) > 999
+                          ? '999+'
+                          : Math.max(1, report.confirmations)}
                       </p>
                     </div>
 
@@ -347,6 +353,7 @@ export function MyReportsTab({
                       align="right"
                       playbackPhase={isTarget ? reportPlaybackPhase : 'idle'}
                       activeLanguage={isTarget ? speakingReportLang : null}
+                      voiceMeta={isTarget ? reportVoiceMeta : null}
                       ariaLabel={`Listen to update for ${report.id}`}
                       stopAriaLabel={`Stop audio for ${report.id}`}
                       onSelectLanguage={(lang) =>
@@ -444,7 +451,7 @@ export function MyReportsTab({
                       value={editDraft}
                       onFocus={handleMobileInputFocus}
                       onChange={(e) => setEditDraft(e.target.value)}
-                      className="w-full p-3 rounded-xl border border-slate-300 bg-slate-50/50 focus:bg-white text-sm leading-relaxed text-slate-900 focus:outline-none focus:border-[#047857] resize-none scroll-mb-28"
+                      className="w-full p-3 rounded-xl border border-slate-300 bg-slate-50/50 focus:bg-white text-[16px] leading-relaxed text-slate-900 focus:outline-none focus:border-[#047857] resize-none scroll-mb-28"
                     />
                     {editError && (
                       <p role="alert" className="text-xs font-medium text-amber-800">
@@ -455,7 +462,7 @@ export function MyReportsTab({
                       <button
                         type="submit"
                         disabled={isSavingEdit || editDraft.trim().length < 3}
-                        className="min-h-[42px] px-4 rounded-xl bg-[#047857] hover:bg-[#065F46] disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                        className="min-h-[44px] px-4 rounded-xl bg-[#047857] hover:bg-[#065F46] disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-[transform,background-color] duration-150 ease-out active:scale-[0.97] cursor-pointer"
                       >
                         {isSavingEdit ? (
                           <Loader2
@@ -602,16 +609,19 @@ export function MyReportsTab({
                     )}
 
                     {photoUrls.length === 1 ? (
-                      <img
-                        src={photoUrls[0]}
-                        alt={`Stamped evidence photo for ${report.id}`}
-                        referrerPolicy="no-referrer"
-                        loading="lazy"
-                        onError={(e) => {
-                          e.currentTarget.style.display = 'none';
-                        }}
-                        className="w-full h-40 object-cover rounded-xl border border-slate-200/80 bg-slate-100"
-                      />
+                      <div className="w-full aspect-video rounded-xl overflow-hidden border border-slate-200/80 bg-slate-100">
+                        <img
+                          src={photoUrls[0]}
+                          alt={`Stamped evidence photo for ${report.id}`}
+                          referrerPolicy="no-referrer"
+                          loading="lazy"
+                          decoding="async"
+                          onError={(e) => {
+                            e.currentTarget.style.display = 'none';
+                          }}
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
                     ) : (
                       <div
                         className={`grid gap-2 ${
@@ -619,17 +629,22 @@ export function MyReportsTab({
                         }`}
                       >
                         {photoUrls.map((url, idx) => (
-                          <img
+                          <div
                             key={`${report.id}-myphoto-${idx}`}
-                            src={url}
-                            alt={`Stamped evidence ${idx + 1} for ${report.id}`}
-                            referrerPolicy="no-referrer"
-                            loading="lazy"
-                            onError={(e) => {
-                              e.currentTarget.style.display = 'none';
-                            }}
-                            className="w-full h-28 object-cover rounded-xl border border-slate-200/80 bg-slate-100"
-                          />
+                            className="w-full h-28 rounded-xl overflow-hidden border border-slate-200/80 bg-slate-100"
+                          >
+                            <img
+                              src={url}
+                              alt={`Stamped evidence ${idx + 1} for ${report.id}`}
+                              referrerPolicy="no-referrer"
+                              loading="lazy"
+                              decoding="async"
+                              onError={(e) => {
+                                e.currentTarget.style.display = 'none';
+                              }}
+                              className="w-full h-full object-cover"
+                            />
+                          </div>
                         ))}
                       </div>
                     )}

@@ -36,7 +36,8 @@ export type TriageClassification =
 export type TriageIntent =
   | 'REPORT_ISSUE'
   | 'CIVIC_QUESTION'
-  | 'UNCONSTRUCTIVE';
+  | 'UNCONSTRUCTIVE'
+  | 'NO_SPEECH';
 
 export type PhotoVerificationStatus =
   | 'Matched'
@@ -237,9 +238,18 @@ export interface AppStatePayload {
   lastUpdated: string;
 }
 
+export type TtsProvider = '9jalingo' | 'gemini' | 'browser';
+
+export interface VoicePlaybackMeta {
+  provider: TtsProvider | 'preloaded' | null;
+  fallbackReason: string | null;
+}
+
 export interface AnalyzeRequestPayload {
   text?: string;
   audioBase64Wav?: string;
+  audioBase64?: string;
+  audioMimeType?: string;
   photoDataUrl?: string | null;
   photoDataUrls?: string[];
   lga: KwaraLga;

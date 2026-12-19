@@ -45,9 +45,9 @@ function createInitialReports(): CivicReport[] {
         'Drainage don block for Tanke-Oke Odo culvert, rainwater dey enter roadside shops since yesterday.',
       translations: {
         en: 'The gutter along Tanke-Oke Odo road is blocked, and rainwater is entering nearby shops.',
-        yo: 'Kọ̀tẹ̀ omi ní ojú ọ̀nà Tanke-Oke Odo ti dí, omi òjò sì ń wọ inú àwọn ṣọ́ọ̀bù tó wà lẹ́gbẹ̀ẹ́ ọ̀nà.',
-        ha: 'Magudanar ruwa ta toshe a titin Tanke-Oke Odo, ruwan sama yana shiga shagunan da ke gefen hanya.',
-        pcm: 'Gutter don block for Tanke-Oke Odo road, rainwater dey enter nearby shops since yesterday.',
+        yo: 'Kọ̀tẹ̀ omi ní ojú ọ̀nà Tanke-Oke Odo ti dí pátápátá, omi òjò sì ń wọ inú àwọn ṣọ́ọ̀bù lẹ́gbẹ̀ẹ́ ọ̀nà láti àná.',
+        ha: 'Magudanar ruwa a titin Tanke-Oke Odo ta toshe sosai, ruwan sama yana shiga shagunan gefen hanya tun jiya.',
+        pcm: 'Gutter for Tanke-Oke Odo road don block scatter, rainwater just dey enter people shop since yesterday!',
       },
       citizen_reply:
         'We hear your concern about the blocked culvert at Tanke-Oke Odo. Your report is recorded on the KwaraTrack public log under KWT-101 and routed to the relevant agency for review.',
@@ -79,9 +79,9 @@ function createInitialReports(): CivicReport[] {
         'Paipu omi ìlú ti fọ́ ní àdúgbò Lafiagi, omi mímọ́ sì ń dànù láti àná.',
       translations: {
         en: 'A community water pipe burst in Lafiagi, and clean water has been leaking since yesterday.',
-        yo: 'Paipu omi ìlú ti fọ́ ní àdúgbò Lafiagi, omi mímọ́ sì ń dànù láti àná.',
-        ha: 'Bututun ruwan sha ya fashe a garin Lafiagi, ruwa mai tsabta yana zuba tun jiya.',
-        pcm: 'Community water pipe don burst for Lafiagi, clean water just dey waste since yesterday.',
+        yo: 'Paipu omi ìlú ti fọ́ ní àdúgbò Lafiagi, omi mímọ́ sì ń dà nù láti àná.',
+        ha: 'Bututun ruwan sha ya fashe a garin Lafiagi, ruwa mai kyau yana ta zuba tun jiya.',
+        pcm: 'Community water pipe for Lafiagi don burst, clean water just dey pour waste for ground since yesterday!',
       },
       citizen_reply:
         'E se pupo fun ifitonileti yi. A ti gba oro pipe omi ti o fo ni Lafiagi sile lori KwaraTrack, a si ti dari re si ile-ise to ye fun ayewo.',
@@ -113,9 +113,9 @@ function createInitialReports(): CivicReport[] {
         'The big waste bin at Taiwo-Unity market junction is full and spilling dirt onto the walkway.',
       translations: {
         en: 'The big waste bin at Taiwo-Unity market junction is full and spilling dirt onto the walkway.',
-        yo: 'Àpótí ìdọ̀tí tó wà ní oríta ọjà Taiwo-Unity ti kún àkúnwọ́sílẹ̀, ìdọ̀tí sì ń bọ́ sórí ojú ọ̀nà ẹlẹ́sẹ̀.',
-        ha: 'Kwandon shara a mahadar kasuwar Taiwo-Unity ya cika yana zuba datti a hanyar masu tafiya a kasa.',
-        pcm: 'Big dustbin for Taiwo-Unity market junction don full pass, dirt dey pour enter walkway.',
+        yo: 'Àpótí ìdọ̀tí ńlá tó wà ní oríta ọjà Taiwo-Unity ti kún dé òkè, ìdọ̀tí sì ń tú sí ojú ọ̀nà tí aráàlú ń gbà.',
+        ha: 'Babban kwandon shara a mahadar kasuwar Taiwo-Unity ya cika makil, shara tana zuba a hanyar da mutane ke wucewa.',
+        pcm: 'Big dustbin for Taiwo-Unity junction don full scatter, dirt dey pour enter road where people dey pass!',
       },
       citizen_reply:
         'Thank you for reporting the overflowing skip bin at Taiwo-Unity market. Your report has been uploaded to the KwaraTrack public log under KWT-103 and routed to the relevant agency for review.',
@@ -147,9 +147,9 @@ function createInitialReports(): CivicReport[] {
         'The traffic light at Owode Market junction in Offa has stopped working, causing heavy evening hold-up.',
       translations: {
         en: 'The traffic light at Owode Market junction in Offa has stopped working, causing heavy evening traffic.',
-        yo: 'Iná ìdarí ọkọ̀ ní oríta Ọjà Owode ní Ọ̀ffà kò ṣiṣẹ́ mọ́, èyí sì ń fa súnkẹrẹ-gbàkẹrẹ ọkọ̀ ní ìrọ̀lẹ́.',
-        ha: 'Fitilar zirga-zirgar ababen hawa a mahadar Kasuwar Owode a Offa ta daina aiki, tana jawo cunkoso da yamma.',
-        pcm: 'Traffic light for Owode Market junction for Offa don spoil, e dey cause serious evening hold-up.',
+        yo: 'Iná ìdarí ọkọ̀ ní oríta Ọjà Owode ní Ọ̀ffà kò ṣiṣẹ́ mọ́, èyí sì ń dá súnkẹrẹ-gbàkẹrẹ ọkọ̀ sílẹ̀ ní ìrọ̀lẹ́.',
+        ha: 'Fitilar kula da ababen hawa a mahadar Kasuwar Owode a Offa ta daina aiki, tana sa cunkoso sosai da yamma.',
+        pcm: 'Traffic light for Owode Market junction for Offa don spoil, go-slow dey choke everywhere every evening!',
       },
       citizen_reply:
         'Thank you for reporting the non-functional traffic signal at Owode Market, Offa. Your report has been uploaded to the KwaraTrack public log under KWT-104 and routed to the relevant agency for review.',
@@ -769,7 +769,10 @@ export class CivicStore {
         : 'Anonymous';
     const cleanDevice = normalizeDeviceId(opts.deviceId);
 
-    if (triage.intent === 'CIVIC_QUESTION') {
+    if (
+      triage.intent === 'CIVIC_QUESTION' ||
+      triage.intent === 'NO_SPEECH'
+    ) {
       return {
         report: null,
         flagged: null,

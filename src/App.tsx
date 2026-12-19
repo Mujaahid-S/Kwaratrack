@@ -47,6 +47,7 @@ import type {
   KwaraProject,
   ReportStatus,
   UpdateProjectPayload,
+  VoicePlaybackMeta,
 } from './shared/types.ts';
 import {
   analyzeSubmission,
@@ -195,6 +196,9 @@ export default function App() {
     useState<PlaybackPhase>('idle');
   const [speakingLedgerLang, setSpeakingLedgerLang] =
     useState<GuideLanguageCode | null>(null);
+  const [activeVoiceMeta, setActiveVoiceMeta] = useState<VoicePlaybackMeta | null>(
+    null
+  );
 
   const speechRequestSeqRef = useRef(0);
 
@@ -220,6 +224,7 @@ export default function App() {
     setSpeakingLedgerKey(null);
     setLedgerPlaybackPhase('idle');
     setSpeakingLedgerLang(null);
+    setActiveVoiceMeta(null);
   }, []);
 
   const applyServerState = useCallback((next: AppStatePayload) => {
@@ -403,6 +408,7 @@ export default function App() {
         // Auto-play the natural spoken reply (English -> Gemini TTS; Yoruba/Hausa/Pidgin -> 9jaLingo + Gemini fallback)
         if (res.triage.citizen_reply) {
           speechRequestSeqRef.current += 1;
+          const seq = speechRequestSeqRef.current;
           const autoLang = detectVoiceLanguageHint(
             res.report?.detected_language || res.triage.detected_language
           );
@@ -417,16 +423,22 @@ export default function App() {
           setSpeakingLedgerKey(null);
           setLedgerPlaybackPhase('idle');
           setSpeakingLedgerLang(null);
+          setActiveVoiceMeta(null);
           setResultSpeechLang(autoLang);
           void speakNaturalVoice(
             res.triage.citizen_reply,
             (phase) => {
+              if (speechRequestSeqRef.current !== seq) return;
               setResultPlaybackPhase(phase);
               if (phase === 'idle') {
                 setResultSpeechLang(null);
               }
             },
-            autoLang
+            autoLang,
+            (meta) => {
+              if (speechRequestSeqRef.current !== seq) return;
+              setActiveVoiceMeta(meta);
+            }
           );
         }
         return true;
@@ -682,14 +694,23 @@ export default function App() {
   // Natural TTS & 4-language Hear Guide toggles
   const handleSelectGuideLanguage = (lang: GuideLanguageCode) => {
     resetAllAudioStates();
+    const seq = speechRequestSeqRef.current;
     setActiveGuideLang(lang);
 
-    void playPreloadedGuideAudio(lang, (phase) => {
-      setGuidePlaybackPhase(phase);
-      if (phase === 'idle') {
-        setActiveGuideLang(null);
+    void playPreloadedGuideAudio(
+      lang,
+      (phase) => {
+        if (speechRequestSeqRef.current !== seq) return;
+        setGuidePlaybackPhase(phase);
+        if (phase === 'idle') {
+          setActiveGuideLang(null);
+        }
+      },
+      (meta) => {
+        if (speechRequestSeqRef.current !== seq) return;
+        setActiveVoiceMeta(meta);
       }
-    });
+    );
   };
 
   const handleStopGuide = () => {
@@ -752,7 +773,11 @@ export default function App() {
           setResultSpeechLang(null);
         }
       },
-      lang
+      lang,
+      (meta) => {
+        if (speechRequestSeqRef.current !== seq) return;
+        setActiveVoiceMeta(meta);
+      }
     );
   };
 
@@ -797,7 +822,11 @@ export default function App() {
           setSpeakingPulseLang(null);
         }
       },
-      lang
+      lang,
+      (meta) => {
+        if (speechRequestSeqRef.current !== seq) return;
+        setActiveVoiceMeta(meta);
+      }
     );
   };
 
@@ -857,7 +886,11 @@ export default function App() {
           setSpeakingReportLang(null);
         }
       },
-      lang
+      lang,
+      (meta) => {
+        if (speechRequestSeqRef.current !== seq) return;
+        setActiveVoiceMeta(meta);
+      }
     );
   };
 
@@ -894,7 +927,11 @@ export default function App() {
           setSpeakingLedgerLang(null);
         }
       },
-      lang
+      lang,
+      (meta) => {
+        if (speechRequestSeqRef.current !== seq) return;
+        setActiveVoiceMeta(meta);
+      }
     );
   };
 
@@ -987,11 +1024,12 @@ export default function App() {
 
   // ROUTE /: Mobile-first Citizen Voice App (max-w-[430px] mx-auto)
   return (
-    <div className="min-h-screen w-full bg-[#EDF0F5] flex justify-center overflow-x-hidden">
+    <div className="min-h-screen w-full bg-[#EDF0F5] flex justify-center overflow-x-clip">
       <div className="w-full max-w-[430px] min-h-screen bg-[#F7F8FA] flex flex-col relative sm:border-x sm:border-slate-200/80 sm:shadow-[0_0_40px_rgba(15,23,42,0.06)]">
         <TopBar
           guidePlaybackPhase={guidePlaybackPhase}
           activeGuideLang={activeGuideLang}
+          guideVoiceMeta={guidePlaybackPhase !== 'idle' ? activeVoiceMeta : null}
           onSelectGuideLanguage={handleSelectGuideLanguage}
           onStopGuide={handleStopGuide}
           onOpenDemoModal={() => setIsDemoModalOpen(true)}
@@ -1006,8 +1044,8 @@ export default function App() {
           onOpenLgaModal={() => setIsLgaModalOpen(true)}
         />
 
-        {/* Generous uniform edge spacing with extra pb-32 clearance for mobile keyboards */}
-        <main className="flex-1 w-full px-5 pt-5 pb-32 space-y-6">
+        {/* Generous uniform edge spacing with safe-area bottom clearance for sticky BottomNav */}
+        <main className="flex-1 w-full px-5 pt-5 pb-28 pb-[calc(7rem+env(safe-area-inset-bottom))] space-y-6">
           {citizenTab === 'speak' && (
             <SpeakTab
               selectedLga={selectedLga}
@@ -1024,9 +1062,15 @@ export default function App() {
               lastResult={lastResult}
               resultPlaybackPhase={resultPlaybackPhase}
               resultSpeechLang={resultSpeechLang}
+              resultVoiceMeta={
+                resultPlaybackPhase !== 'idle' ? activeVoiceMeta : null
+              }
               speakingPulseReportId={speakingPulseReportId}
               pulsePlaybackPhase={pulsePlaybackPhase}
               speakingPulseLang={speakingPulseLang}
+              pulseVoiceMeta={
+                pulsePlaybackPhase !== 'idle' ? activeVoiceMeta : null
+              }
               isVerifyingPhoto={isVerifyingPhoto}
               photoVerifyError={photoVerifyError}
               onOpenCameraForDraft={() => setCameraTarget({ mode: 'draft' })}
@@ -1079,6 +1123,9 @@ export default function App() {
               speakingLedgerKey={speakingLedgerKey}
               ledgerPlaybackPhase={ledgerPlaybackPhase}
               speakingLedgerLang={speakingLedgerLang}
+              ledgerVoiceMeta={
+                ledgerPlaybackPhase !== 'idle' ? activeVoiceMeta : null
+              }
               onClearFocusedProject={() => setFocusedProjectId(null)}
               onReportProject={handleReportProject}
               onToggleConfirmProject={handleToggleConfirmProject}
@@ -1100,6 +1147,9 @@ export default function App() {
               speakingReportId={speakingReportId}
               reportPlaybackPhase={reportPlaybackPhase}
               speakingReportLang={speakingReportLang}
+              reportVoiceMeta={
+                reportPlaybackPhase !== 'idle' ? activeVoiceMeta : null
+              }
               onClearFocusedReport={() => setFocusedReportId(null)}
               onSpeakReportInLanguage={(report, lang) =>
                 void handleSpeakReportInLanguage(report, lang)
@@ -1123,7 +1173,7 @@ export default function App() {
                 e.preventDefault();
                 navigateTo('agency');
               }}
-              className="min-h-[44px] px-3 -mr-2 rounded-xl text-xs font-semibold text-slate-600 hover:text-[#047857] hover:bg-emerald-50/70 inline-flex items-center gap-1.5 transition-colors duration-150 ease-out cursor-pointer"
+              className="min-h-[44px] px-3 -mr-2 rounded-xl text-xs font-semibold text-slate-600 hover:text-[#047857] hover:bg-emerald-50/70 inline-flex items-center gap-1.5 transition-[transform,background-color,color] duration-150 ease-out active:scale-[0.97] cursor-pointer"
             >
               <Building2 className="w-3.5 h-3.5" strokeWidth={1.9} aria-hidden="true" />
               <span>Agency Portal</span>

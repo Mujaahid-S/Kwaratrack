@@ -103,15 +103,39 @@ app.post('/api/reset', (_req, res) => {
   res.json(state);
 });
 
+const ALLOWED_AUDIO_MIMES = new Set([
+  'audio/wav',
+  'audio/webm',
+  'audio/mp4',
+  'audio/ogg',
+  'audio/mpeg',
+  'audio/aac',
+]);
+
+function sanitizeAudioMimeType(raw: unknown): string {
+  if (typeof raw !== 'string') return 'audio/wav';
+  const base = raw.split(';')[0].trim().toLowerCase();
+  return ALLOWED_AUDIO_MIMES.has(base) ? base : 'audio/wav';
+}
+
 // Multimodal AI triage proxy via Gemini (@google/genai)
 app.post('/api/analyze', async (req, res) => {
   try {
     const body = req.body as Record<string, unknown>;
     const rawText = typeof body.text === 'string' ? body.text.trim().slice(0, 1500) : '';
-    const rawAudio =
-      typeof body.audioBase64Wav === 'string' && body.audioBase64Wav.length <= 8_000_000
-        ? body.audioBase64Wav.trim()
+    const candidateAudio =
+      typeof body.audioBase64 === 'string' && body.audioBase64.trim()
+        ? body.audioBase64
+        : typeof body.audioBase64Wav === 'string'
+        ? body.audioBase64Wav
         : '';
+    const rawAudio =
+      candidateAudio.length <= 8_000_000 ? candidateAudio.trim() : '';
+    const audioMimeType = rawAudio
+      ? sanitizeAudioMimeType(
+          typeof body.audioMimeType === 'string' ? body.audioMimeType : 'audio/wav'
+        )
+      : 'audio/wav';
     const rawPhotos = sanitizeReportPhotoUrls(
       body.photoDataUrl,
       body.photoDataUrls,
@@ -161,6 +185,7 @@ app.post('/api/analyze', async (req, res) => {
     const triage = await analyzeCitizenSubmission({
       text: rawText || undefined,
       audioBase64Wav: rawAudio || undefined,
+      audioMimeType,
       photoDataUrl: rawPhotos[0] ?? null,
       photoDataUrls: rawPhotos,
       detectedLga: lga,

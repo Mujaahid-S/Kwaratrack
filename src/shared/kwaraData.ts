@@ -187,7 +187,7 @@ export const SEED_PROJECTS: readonly KwaraProject[] = [
     progress: 68,
     summary: 'Stormwater culvert expansion and asphalt resurfacing along Tanke–Oke Odo corridor.',
     photo_data_url:
-      'https://upload.wikimedia.org/wikipedia/commons/5/50/Concrete_road_construction_in_Bogije%2C_Lagos_Sate%2C_Nigeria.jpg',
+      'https://upload.wikimedia.org/wikipedia/commons/1/10/A_view_of_the_Ilorin_overhead_bridge_01.jpg',
     timeline: {
       started: 'Mar 2026',
       current_stage: 'Asphalt Base & Culverts',
@@ -207,7 +207,7 @@ export const SEED_PROJECTS: readonly KwaraProject[] = [
     progress: 100,
     summary: '24-hour hybrid solar inverter installation for maternity and emergency wards.',
     photo_data_url:
-      'https://upload.wikimedia.org/wikipedia/commons/0/0e/A%26E_Specialist_hospital_Gombe%2C_Gombe_STATE_Nigeria.jpg',
+      'https://upload.wikimedia.org/wikipedia/commons/3/3c/General_hospital_Offa.jpg',
     timeline: {
       started: 'Jun 2026',
       current_stage: 'Commissioned & Live',
@@ -267,7 +267,7 @@ export const SEED_PROJECTS: readonly KwaraProject[] = [
     progress: 80,
     summary: 'Dedicated roll-on skip transfer bay and daily sanitation pickup for Taiwo–Unity traders.',
     photo_data_url:
-      'https://upload.wikimedia.org/wikipedia/commons/5/54/WUSE_MARKET_ENTRANCE_GATE_ABUJA_NIGERIA.jpg',
+      'https://upload.wikimedia.org/wikipedia/commons/9/9c/A_woman_selling_kulikuli_%28groundnut_snack%29.jpg',
     timeline: {
       started: 'Apr 2026',
       current_stage: 'Skip Bay Paving',
@@ -307,7 +307,7 @@ export const SEED_PROJECTS: readonly KwaraProject[] = [
     progress: 100,
     summary: 'Newly equipped delivery suite, neonatal beds, and cold-chain vaccine storage.',
     photo_data_url:
-      'https://upload.wikimedia.org/wikipedia/commons/9/9c/Walkway_at_a_Hospital_in_Nigeria.jpg',
+      'https://upload.wikimedia.org/wikipedia/commons/1/11/General_Hospital%2C_Ilorin.jpg',
     timeline: {
       started: 'Jan 2026',
       current_stage: 'Handed Over',

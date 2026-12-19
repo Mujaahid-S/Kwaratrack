@@ -63,7 +63,7 @@ export function CardLanguageToggle({
           type="button"
           disabled={isTranslating}
           onClick={() => onSelectLanguage('en')}
-          className="min-h-[36px] px-3 rounded-xl border border-slate-200/85 bg-slate-50/90 hover:bg-emerald-50 hover:border-emerald-200 text-xs font-semibold text-slate-600 hover:text-[#047857] inline-flex items-center gap-1.5 transition-colors duration-150 ease-out cursor-pointer disabled:opacity-60"
+          className="min-h-[36px] px-3 rounded-xl border border-slate-200/85 bg-slate-50/90 hover:bg-emerald-50 hover:border-emerald-200 text-xs font-semibold text-slate-600 hover:text-[#047857] inline-flex items-center gap-1.5 transition-[transform,background-color,border-color,color] duration-150 ease-out active:scale-[0.97] cursor-pointer disabled:opacity-60"
         >
           {isTranslating ? (
             <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
@@ -77,7 +77,7 @@ export function CardLanguageToggle({
           type="button"
           disabled={isTranslating}
           onClick={() => onSelectLanguage('original')}
-          className="min-h-[36px] px-3 rounded-xl border border-emerald-200/90 bg-emerald-50 text-xs font-semibold text-[#047857] hover:bg-emerald-100/80 inline-flex items-center gap-1.5 transition-colors duration-150 ease-out cursor-pointer disabled:opacity-60"
+          className="min-h-[36px] px-3 rounded-xl border border-emerald-200/90 bg-emerald-50 text-xs font-semibold text-[#047857] hover:bg-emerald-100/80 inline-flex items-center gap-1.5 transition-[transform,background-color,border-color] duration-150 ease-out active:scale-[0.97] cursor-pointer disabled:opacity-60"
         >
           {isTranslating ? (
             <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
@@ -96,7 +96,7 @@ export function CardLanguageToggle({
         aria-expanded={open}
         aria-label="Choose display language"
         onClick={() => setOpen((prev) => !prev)}
-        className="min-h-[36px] px-2.5 rounded-xl border border-slate-200/80 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-500 hover:text-slate-800 inline-flex items-center gap-1 transition-colors duration-150 ease-out cursor-pointer"
+        className="min-h-[36px] px-2.5 rounded-xl border border-slate-200/80 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-500 hover:text-slate-800 inline-flex items-center gap-1 transition-[transform,background-color,color] duration-150 ease-out active:scale-[0.97] cursor-pointer"
       >
         <span>Language</span>
         <ChevronDown

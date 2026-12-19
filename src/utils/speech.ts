@@ -2,7 +2,11 @@ import {
   getGuideLanguageOption,
   shouldUsePreloadedGuideAudio,
 } from '../shared/ttsUtils.ts';
-import type { GuideLanguageCode } from '../shared/types.ts';
+import type {
+  GuideLanguageCode,
+  TtsProvider,
+  VoicePlaybackMeta,
+} from '../shared/types.ts';
 import { requestTtsAudio } from './api.ts';
 
 /**
@@ -16,10 +20,14 @@ import { requestTtsAudio } from './api.ts';
 
 export type PlaybackPhase = 'idle' | 'loading' | 'playing';
 
-const audioClipCache = new Map<
-  string,
-  { audioBase64: string; mimeType: string }
->();
+interface CachedAudioClip {
+  audioBase64: string;
+  mimeType: string;
+  provider: TtsProvider;
+  fallbackReason: string | null;
+}
+
+const audioClipCache = new Map<string, CachedAudioClip>();
 const preloadedUrlCache = new Map<GuideLanguageCode, string | null>();
 
 let activeAudioEl: HTMLAudioElement | null = null;
@@ -55,12 +63,16 @@ export function stopSpeaking(): void {
 function playBrowserFallback(
   text: string,
   token: number,
-  onPhaseChange?: (phase: PlaybackPhase) => void
+  reason: string,
+  onPhaseChange?: (phase: PlaybackPhase) => void,
+  onMetaChange?: (meta: VoicePlaybackMeta) => void
 ): void {
   if (!isSpeechSynthesisSupported() || token !== playbackToken) {
     onPhaseChange?.('idle');
     return;
   }
+
+  onMetaChange?.({ provider: 'browser', fallbackReason: reason });
 
   try {
     window.speechSynthesis.cancel();
@@ -125,7 +137,8 @@ async function resolvePreloadedGuideUrl(
 export async function speakNaturalVoice(
   text: string,
   onPhaseChange?: (phase: PlaybackPhase) => void,
-  languageHint?: string | null
+  languageHint?: string | null,
+  onMetaChange?: (meta: VoicePlaybackMeta) => void
 ): Promise<void> {
   const cleaned = text.trim();
   if (!cleaned) {
@@ -142,7 +155,18 @@ export async function speakNaturalVoice(
     let clip = audioClipCache.get(cacheKey);
     if (!clip) {
       const fetched = await requestTtsAudio(cleaned, languageHint);
-      clip = { audioBase64: fetched.audioBase64, mimeType: fetched.mimeType };
+      const normalizedProvider: TtsProvider =
+        fetched.provider === '9jalingo'
+          ? '9jalingo'
+          : fetched.provider === 'browser'
+          ? 'browser'
+          : 'gemini';
+      clip = {
+        audioBase64: fetched.audioBase64,
+        mimeType: fetched.mimeType,
+        provider: normalizedProvider,
+        fallbackReason: fetched.fallbackReason ?? null,
+      };
       if (audioClipCache.size > 32) {
         const oldestKey = audioClipCache.keys().next().value;
         if (oldestKey) audioClipCache.delete(oldestKey);
@@ -151,6 +175,11 @@ export async function speakNaturalVoice(
     }
 
     if (token !== playbackToken) return;
+
+    onMetaChange?.({
+      provider: clip.provider,
+      fallbackReason: clip.fallbackReason,
+    });
 
     const audio = new Audio(`data:${clip.mimeType};base64,${clip.audioBase64}`);
     activeAudioEl = audio;
@@ -164,13 +193,23 @@ export async function speakNaturalVoice(
     };
     audio.onerror = () => {
       if (activeAudioEl === audio) activeAudioEl = null;
-      playBrowserFallback(cleaned, token, onPhaseChange);
+      playBrowserFallback(
+        cleaned,
+        token,
+        'Audio element playback error',
+        onPhaseChange,
+        onMetaChange
+      );
     };
 
     await audio.play();
-  } catch {
+  } catch (err) {
     if (token !== playbackToken) return;
-    playBrowserFallback(cleaned, token, onPhaseChange);
+    const reason =
+      err instanceof Error && err.message
+        ? err.message
+        : 'Server TTS unavailable';
+    playBrowserFallback(cleaned, token, reason, onPhaseChange, onMetaChange);
   }
 }
 
@@ -181,14 +220,20 @@ export async function speakNaturalVoice(
  */
 export async function playPreloadedGuideAudio(
   code: GuideLanguageCode,
-  onPhaseChange?: (phase: PlaybackPhase) => void
+  onPhaseChange?: (phase: PlaybackPhase) => void,
+  onMetaChange?: (meta: VoicePlaybackMeta) => void
 ): Promise<void> {
   const option = getGuideLanguageOption(code);
 
   // Strict rule: ALL English Hear Guide audio routes through Google Gemini TTS (/api/tts)
   // which is pre-warmed on the server and cached in client memory after first play.
   if (!shouldUsePreloadedGuideAudio(code)) {
-    await speakNaturalVoice(option.fallbackScript, onPhaseChange, 'en');
+    await speakNaturalVoice(
+      option.fallbackScript,
+      onPhaseChange,
+      'en',
+      onMetaChange
+    );
     return;
   }
 
@@ -201,6 +246,7 @@ export async function playPreloadedGuideAudio(
 
   if (staticUrl) {
     try {
+      onMetaChange?.({ provider: 'preloaded', fallbackReason: null });
       const audio = new Audio(staticUrl);
       activeAudioEl = audio;
 
@@ -215,7 +261,12 @@ export async function playPreloadedGuideAudio(
         if (activeAudioEl === audio) activeAudioEl = null;
         if (token === playbackToken) {
           preloadedUrlCache.set(code, null);
-          void speakNaturalVoice(option.fallbackScript, onPhaseChange, option.code);
+          void speakNaturalVoice(
+            option.fallbackScript,
+            onPhaseChange,
+            option.code,
+            onMetaChange
+          );
         }
       };
 
@@ -227,5 +278,10 @@ export async function playPreloadedGuideAudio(
     }
   }
 
-  await speakNaturalVoice(option.fallbackScript, onPhaseChange, option.code);
+  await speakNaturalVoice(
+    option.fallbackScript,
+    onPhaseChange,
+    option.code,
+    onMetaChange
+  );
 }

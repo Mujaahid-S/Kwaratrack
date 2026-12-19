@@ -230,7 +230,9 @@ export async function requestTtsAudio(
 ): Promise<{
   audioBase64: string;
   mimeType: string;
-  provider?: string;
+  provider: '9jalingo' | 'gemini' | 'browser';
+  fallbackReason: string | null;
+  model?: string;
   cached?: boolean;
 }> {
   const res = await fetch('/api/tts', {
@@ -244,7 +246,9 @@ export async function requestTtsAudio(
   return parseResponse<{
     audioBase64: string;
     mimeType: string;
-    provider?: string;
+    provider: '9jalingo' | 'gemini' | 'browser';
+    fallbackReason: string | null;
+    model?: string;
     cached?: boolean;
   }>(res);
 }

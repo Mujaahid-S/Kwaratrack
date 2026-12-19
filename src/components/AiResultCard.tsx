@@ -21,6 +21,7 @@ import type {
   AnalyzeResponsePayload,
   GuideLanguageCode,
   KwaraProject,
+  VoicePlaybackMeta,
 } from '../shared/types.ts';
 import { requestPlainTranslation } from '../utils/api.ts';
 import { handleMobileInputFocus } from '../utils/mobileKeyboard.ts';
@@ -38,6 +39,7 @@ interface AiResultCardProps {
   canEditReport: boolean;
   playbackPhase: PlaybackPhase;
   activeSpeechLang?: GuideLanguageCode | null;
+  voiceMeta?: VoicePlaybackMeta | null;
   isVerifyingPhoto: boolean;
   photoVerifyError: string | null;
   onSelectSpeakLanguage: (
@@ -61,6 +63,7 @@ export function AiResultCard({
   canEditReport,
   playbackPhase,
   activeSpeechLang = null,
+  voiceMeta = null,
   isVerifyingPhoto,
   photoVerifyError,
   onSelectSpeakLanguage,
@@ -75,10 +78,12 @@ export function AiResultCard({
   onDismiss,
 }: AiResultCardProps) {
   const { triage, report, boostedExisting, already_confirmed } = result;
+  const isNoSpeech = triage.intent === 'NO_SPEECH';
   const isQuestion = triage.intent === 'CIVIC_QUESTION';
   const isUnconstructive =
-    triage.intent === 'UNCONSTRUCTIVE' ||
-    triage.classification === 'Unconstructive';
+    !isNoSpeech &&
+    (triage.intent === 'UNCONSTRUCTIVE' ||
+      triage.classification === 'Unconstructive');
   const isActionable = triage.intent === 'REPORT_ISSUE' && report !== null;
 
   const [isEditing, setIsEditing] = useState(false);
@@ -111,7 +116,14 @@ export function AiResultCard({
     );
   }, [report?.id, triage.formal_summary]);
 
-  const statusConfig = isQuestion
+  const statusConfig = isNoSpeech
+    ? {
+        Icon: AlertTriangle,
+        title: 'No Speech Detected',
+        accentText: 'text-amber-700',
+        iconBg: 'bg-amber-50',
+      }
+    : isQuestion
     ? {
         Icon: HelpCircle,
         title: 'Civic Info Desk',
@@ -325,7 +337,7 @@ export function AiResultCard({
                 value={editDraft}
                 onFocus={handleMobileInputFocus}
                 onChange={(e) => setEditDraft(e.target.value)}
-                className="w-full p-3 rounded-xl border border-slate-300 bg-white text-sm leading-relaxed text-slate-900 focus:outline-none focus:border-[#047857] resize-none scroll-mb-28"
+                className="w-full p-3 rounded-xl border border-slate-300 bg-white text-[16px] leading-relaxed text-slate-900 focus:outline-none focus:border-[#047857] resize-none scroll-mb-28"
               />
               {editError && (
                 <p role="alert" className="text-xs font-medium text-amber-800">
@@ -336,7 +348,7 @@ export function AiResultCard({
                 <button
                   type="submit"
                   disabled={isSavingEdit || editDraft.trim().length < 3}
-                  className="min-h-[40px] px-4 rounded-xl bg-[#047857] hover:bg-[#065F46] disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                  className="min-h-[44px] px-4 rounded-xl bg-[#047857] hover:bg-[#065F46] disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-[transform,background-color] duration-150 ease-out active:scale-[0.97] cursor-pointer"
                 >
                   {isSavingEdit ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
@@ -378,6 +390,7 @@ export function AiResultCard({
         variant="full"
         playbackPhase={playbackPhase}
         activeLanguage={activeSpeechLang}
+        voiceMeta={voiceMeta}
         ariaLabel="Listen to spoken reply in English, Yoruba, Hausa, or Pidgin"
         stopAriaLabel="Stop voice playback"
         onSelectLanguage={(lang) =>
@@ -495,7 +508,7 @@ export function AiResultCard({
                 type="button"
                 disabled={isVerifyingPhoto}
                 onClick={() => onReplacePhotoProof(report.id)}
-                className="w-full min-h-[42px] px-3.5 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                className="w-full min-h-[48px] px-3.5 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-xs font-semibold flex items-center justify-center gap-2 transition-[transform,background-color] duration-150 ease-out active:scale-[0.97] cursor-pointer"
               >
                 {isVerifyingPhoto ? (
                   <>
@@ -528,16 +541,19 @@ export function AiResultCard({
                 </span>
               </div>
               {photoUrls.length === 1 ? (
-                <img
-                  src={photoUrls[0]}
-                  alt={`Live stamped evidence for ${report.id}`}
-                  referrerPolicy="no-referrer"
-                  loading="lazy"
-                  onError={(e) => {
-                    e.currentTarget.style.display = 'none';
-                  }}
-                  className="w-full h-40 object-cover rounded-xl border border-slate-200/80 bg-slate-100"
-                />
+                <div className="w-full aspect-video rounded-xl overflow-hidden border border-slate-200/80 bg-slate-100">
+                  <img
+                    src={photoUrls[0]}
+                    alt={`Live stamped evidence for ${report.id}`}
+                    referrerPolicy="no-referrer"
+                    loading="lazy"
+                    decoding="async"
+                    onError={(e) => {
+                      e.currentTarget.style.display = 'none';
+                    }}
+                    className="w-full h-full object-cover"
+                  />
+                </div>
               ) : (
                 <div
                   className={`grid gap-2 ${
@@ -545,17 +561,22 @@ export function AiResultCard({
                   }`}
                 >
                   {photoUrls.map((url, idx) => (
-                    <img
+                    <div
                       key={`${report.id}-ev-${idx}`}
-                      src={url}
-                      alt={`Live stamped evidence ${idx + 1} for ${report.id}`}
-                      referrerPolicy="no-referrer"
-                      loading="lazy"
-                      onError={(e) => {
-                        e.currentTarget.style.display = 'none';
-                      }}
-                      className="w-full h-28 object-cover rounded-xl border border-slate-200/80 bg-slate-100"
-                    />
+                      className="w-full h-28 rounded-xl overflow-hidden border border-slate-200/80 bg-slate-100"
+                    >
+                      <img
+                        src={url}
+                        alt={`Live stamped evidence ${idx + 1} for ${report.id}`}
+                        referrerPolicy="no-referrer"
+                        loading="lazy"
+                        decoding="async"
+                        onError={(e) => {
+                          e.currentTarget.style.display = 'none';
+                        }}
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
                   ))}
                 </div>
               )}
@@ -573,7 +594,7 @@ export function AiResultCard({
               type="button"
               disabled={isVerifyingPhoto}
               onClick={() => onAddPhotoProof(report.id)}
-              className="w-full min-h-[46px] px-4 rounded-xl bg-emerald-50 hover:bg-emerald-100/80 border border-emerald-200 text-[#047857] font-semibold text-xs flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+              className="w-full min-h-[48px] px-4 rounded-xl bg-emerald-50 hover:bg-emerald-100/80 border border-emerald-200 text-[#047857] font-semibold text-xs flex items-center justify-center gap-2 transition-[transform,background-color] duration-150 ease-out active:scale-[0.97] cursor-pointer disabled:opacity-60"
             >
               {isVerifyingPhoto ? (
                 <>
@@ -610,7 +631,7 @@ export function AiResultCard({
       <button
         type="button"
         onClick={onDismiss}
-        className="w-full min-h-[48px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+        className="w-full min-h-[48px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-[transform,background-color] duration-150 ease-out active:scale-[0.97] cursor-pointer"
       >
         <CheckCircle2 className="w-4 h-4 text-emerald-400" aria-hidden="true" />
         <span>Done · Start New Report</span>

@@ -43,7 +43,7 @@ export function LocationStrip({
         type="button"
         onClick={onOpenLgaModal}
         aria-label={`Change location from ${displayLabel}`}
-        className="min-h-[44px] px-3 -mr-2 -my-1.5 rounded-xl text-xs font-semibold text-[#047857] hover:bg-emerald-50 transition-colors duration-150 ease-out whitespace-nowrap shrink-0 cursor-pointer"
+        className="min-h-[44px] px-3 -mr-2 -my-1.5 rounded-xl text-xs font-semibold text-[#047857] hover:bg-emerald-50 transition-[transform,background-color] duration-150 ease-out active:scale-[0.97] whitespace-nowrap shrink-0 cursor-pointer"
       >
         Change
       </button>

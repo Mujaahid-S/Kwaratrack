@@ -1,12 +1,16 @@
 import { Building2, ChevronDown, Loader2, Square, Volume2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { GUIDE_LANGUAGES } from '../shared/ttsUtils.ts';
-import type { GuideLanguageCode } from '../shared/types.ts';
+import type {
+  GuideLanguageCode,
+  VoicePlaybackMeta,
+} from '../shared/types.ts';
 import type { PlaybackPhase } from '../utils/speech.ts';
 
 interface TopBarProps {
   guidePlaybackPhase: PlaybackPhase;
   activeGuideLang: GuideLanguageCode | null;
+  guideVoiceMeta?: VoicePlaybackMeta | null;
   onSelectGuideLanguage: (lang: GuideLanguageCode) => void;
   onStopGuide: () => void;
   onOpenDemoModal: () => void;
@@ -15,6 +19,7 @@ interface TopBarProps {
 export function TopBar({
   guidePlaybackPhase,
   activeGuideLang,
+  guideVoiceMeta = null,
   onSelectGuideLanguage,
   onStopGuide,
   onOpenDemoModal,
@@ -107,7 +112,10 @@ export function TopBar({
       </button>
 
       {/* Right: 4-Language Hear Guide Picker */}
-      <div ref={menuContainerRef} className="relative shrink-0">
+      <div
+        ref={menuContainerRef}
+        className="relative shrink-0 flex flex-col items-end"
+      >
         <button
           type="button"
           onClick={handleGuideButtonClick}
@@ -120,7 +128,7 @@ export function TopBar({
               ? 'Stop spoken guide'
               : 'Hear Guide'
           }
-          className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors duration-150 ease-out cursor-pointer ${
+          className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-[transform,background-color,border-color,color] duration-150 ease-out active:scale-[0.97] cursor-pointer ${
             isPlaying
               ? 'bg-[#047857] border-[#047857] text-white'
               : 'bg-emerald-50 border-emerald-200/80 text-[#047857] hover:bg-emerald-100/80'
@@ -150,6 +158,27 @@ export function TopBar({
             </>
           )}
         </button>
+
+        {isPlaying && guideVoiceMeta?.provider && (
+          <span
+            title={guideVoiceMeta.fallbackReason || undefined}
+            className={`mt-0.5 text-[10px] font-semibold leading-none whitespace-nowrap ${
+              guideVoiceMeta.provider === '9jalingo'
+                ? 'text-[#047857]'
+                : guideVoiceMeta.fallbackReason
+                ? 'text-amber-700'
+                : 'text-slate-500'
+            }`}
+          >
+            {guideVoiceMeta.provider === '9jalingo'
+              ? 'Voice: 9jaLingo'
+              : guideVoiceMeta.provider === 'preloaded'
+              ? 'Voice: Guide Clip'
+              : guideVoiceMeta.provider === 'browser'
+              ? 'Voice: Browser'
+              : 'Voice: Gemini'}
+          </span>
+        )}
 
         {isGuideMenuOpen && (
           <div

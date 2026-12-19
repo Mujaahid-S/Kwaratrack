@@ -28,7 +28,80 @@ const VALID_INTENTS: readonly TriageIntent[] = [
   'REPORT_ISSUE',
   'CIVIC_QUESTION',
   'UNCONSTRUCTIVE',
+  'NO_SPEECH',
 ];
+
+export const NO_SPEECH_CITIZEN_REPLY =
+  'We did not hear any clear speech in that recording. Please tap Speak and try again, or type your message below.';
+
+function decodeBase64ToBytes(base64: string): Uint8Array {
+  const cleaned = base64.trim();
+  if (typeof Buffer !== 'undefined') {
+    const nodeBuf = Buffer.from(cleaned, 'base64');
+    return new Uint8Array(nodeBuf.buffer, nodeBuf.byteOffset, nodeBuf.byteLength);
+  }
+  const binary = atob(cleaned);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function readAscii(bytes: Uint8Array, start: number, length: number): string {
+  let out = '';
+  for (let i = 0; i < length && start + i < bytes.length; i += 1) {
+    out += String.fromCharCode(bytes[start + i]);
+  }
+  return out;
+}
+
+/**
+ * Inspects a base64-encoded PCM WAV payload and returns true when the audio
+ * contains no audible speech energy (peak <= 0.01 and RMS <= 0.002).
+ */
+export function isSilentWavBase64(base64: string): boolean {
+  if (!base64 || typeof base64 !== 'string') return true;
+  try {
+    const bytes = decodeBase64ToBytes(base64);
+    if (bytes.length < 44) return true;
+    const riff = readAscii(bytes, 0, 4);
+    const wave = readAscii(bytes, 8, 4);
+    if (riff !== 'RIFF' || wave !== 'WAVE') return false;
+
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    let offset = 12;
+    let dataStart = -1;
+    let dataSize = 0;
+    while (offset + 8 <= bytes.length) {
+      const chunkId = readAscii(bytes, offset, 4);
+      const chunkSize = view.getUint32(offset + 4, true);
+      if (chunkId === 'data') {
+        dataStart = offset + 8;
+        dataSize = Math.min(chunkSize, bytes.length - dataStart);
+        break;
+      }
+      offset += 8 + chunkSize + (chunkSize % 2);
+    }
+
+    if (dataStart < 0 || dataSize < 2) return true;
+    const sampleCount = Math.floor(dataSize / 2);
+    if (sampleCount === 0) return true;
+
+    let maxAbs = 0;
+    let sumSq = 0;
+    for (let i = 0; i < sampleCount; i += 1) {
+      const sample = view.getInt16(dataStart + i * 2, true) / 32768;
+      const abs = Math.abs(sample);
+      if (abs > maxAbs) maxAbs = abs;
+      sumSq += sample * sample;
+    }
+    const rms = Math.sqrt(sumSq / sampleCount);
+    return maxAbs <= 0.01 && rms <= 0.002;
+  } catch {
+    return false;
+  }
+}
 
 const VALID_PHOTO_STATES: readonly PhotoVerificationStatus[] = [
   'Matched',
@@ -190,7 +263,53 @@ export function parseAndNormalizeTriageJson(
     intent = obj.intent as TriageIntent;
   }
 
-  // Keep classification and intent consistent for unconstructive submissions
+  // Keep classification and intent consistent for unconstructive & silent submissions
+  if (intent === 'NO_SPEECH') {
+    const noSpeechReply =
+      typeof obj.citizen_reply === 'string' && obj.citizen_reply.trim()
+        ? obj.citizen_reply.trim()
+        : NO_SPEECH_CITIZEN_REPLY;
+    return {
+      classification: 'Constructive',
+      intent: 'NO_SPEECH',
+      detected_lga,
+      detected_language:
+        typeof obj.detected_language === 'string' && obj.detected_language.trim()
+          ? obj.detected_language.trim()
+          : 'English',
+      transcript: '',
+      formal_summary: '',
+      display_summary: '',
+      translations: { en: '' },
+      photo_verification: ctx.hasPhoto ? 'Matched' : 'No Photo',
+      photo_reason: null,
+      urgency: 'Low',
+      assigned_agency: 'Kwara House of Assembly Info Desk',
+      matched_existing_issue_id: null,
+      citizen_reply: noSpeechReply,
+    };
+  }
+
+  // Audio-only submission where model returned an empty transcript -> treat as NO_SPEECH
+  if (!ctx.inputText?.trim() && !rawTranscript) {
+    return {
+      classification: 'Constructive',
+      intent: 'NO_SPEECH',
+      detected_lga,
+      detected_language: 'English',
+      transcript: '',
+      formal_summary: '',
+      display_summary: '',
+      translations: { en: '' },
+      photo_verification: ctx.hasPhoto ? 'Matched' : 'No Photo',
+      photo_reason: null,
+      urgency: 'Low',
+      assigned_agency: 'Kwara House of Assembly Info Desk',
+      matched_existing_issue_id: null,
+      citizen_reply: NO_SPEECH_CITIZEN_REPLY,
+    };
+  }
+
   if (classification === 'Unconstructive' || intent === 'UNCONSTRUCTIVE') {
     classification = 'Unconstructive';
     intent = 'UNCONSTRUCTIVE';

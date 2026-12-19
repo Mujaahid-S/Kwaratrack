@@ -27,6 +27,7 @@ import type {
   GuideLanguageCode,
   KwaraLga,
   KwaraProject,
+  VoicePlaybackMeta,
 } from '../shared/types.ts';
 import { requestPlainTranslation, triggerTtsWarmup } from '../utils/api.ts';
 import {
@@ -63,9 +64,11 @@ interface SpeakTabProps {
   lastResult: AnalyzeResponsePayload | null;
   resultPlaybackPhase: PlaybackPhase;
   resultSpeechLang: GuideLanguageCode | null;
+  resultVoiceMeta?: VoicePlaybackMeta | null;
   speakingPulseReportId: string | null;
   pulsePlaybackPhase: PlaybackPhase;
   speakingPulseLang: GuideLanguageCode | null;
+  pulseVoiceMeta?: VoicePlaybackMeta | null;
   isVerifyingPhoto: boolean;
   photoVerifyError: string | null;
   onOpenCameraForDraft: () => void;
@@ -109,9 +112,11 @@ export function SpeakTab({
   lastResult,
   resultPlaybackPhase,
   resultSpeechLang,
+  resultVoiceMeta = null,
   speakingPulseReportId,
   pulsePlaybackPhase,
   speakingPulseLang,
+  pulseVoiceMeta = null,
   isVerifyingPhoto,
   photoVerifyError,
   onOpenCameraForDraft,
@@ -134,13 +139,16 @@ export function SpeakTab({
   onOpenLinkedProject,
 }: SpeakTabProps) {
   const [isRecording, setIsRecording] = useState(false);
+  const [isEncodingAudio, setIsEncodingAudio] = useState(false);
+  const [analyzeStage, setAnalyzeStage] = useState<'uploading' | 'analyzing'>(
+    'uploading'
+  );
   const [secondsLeft, setSecondsLeft] = useState(MAX_RECORDING_SECONDS);
   const [audioLevel, setAudioLevel] = useState(0);
   const [micError, setMicError] = useState<string | null>(null);
 
   const [isAnonymous, setIsAnonymous] = useState(true);
   const [nickname, setNickname] = useState('');
-  const [showTypeBox, setShowTypeBox] = useState(false);
   const [typedText, setTypedText] = useState('');
 
   const [pulseScope, setPulseScope] = useState<'lga' | 'all'>('lga');
@@ -155,6 +163,7 @@ export function SpeakTab({
   );
 
   const recorderRef = useRef<ActiveWavRecorder | null>(null);
+  const recordingActiveRef = useRef(false);
   const timerRef = useRef<number | null>(null);
   const isStoppingRef = useRef(false);
   const resultAnchorRef = useRef<HTMLDivElement | null>(null);
@@ -163,6 +172,19 @@ export function SpeakTab({
     isValidPhotoDataUrl(url)
   );
   const draftPhotoCount = validDraftPhotos.length;
+  const isBusySubmitting = isEncodingAudio || isAnalyzing;
+
+  useEffect(() => {
+    if (!isBusySubmitting) {
+      setAnalyzeStage('uploading');
+      return;
+    }
+    setAnalyzeStage('uploading');
+    const stageTimer = window.setTimeout(() => {
+      setAnalyzeStage('analyzing');
+    }, 900);
+    return () => window.clearTimeout(stageTimer);
+  }, [isBusySubmitting]);
 
   useEffect(() => {
     if (lastResult && resultAnchorRef.current) {
@@ -179,9 +201,26 @@ export function SpeakTab({
     return trimmed ? trimmed : 'Anonymous';
   }, [isAnonymous, nickname]);
 
+  // Keep latest submission inputs in a ref so Stop never suffers stale closures during 60fps audio metering
+  const latestSubmitArgsRef = useRef({
+    validDraftPhotos,
+    selectedLga,
+    linkedProjectId: linkedProject?.id ?? null,
+    getReporterName,
+    onSubmitAnalyze,
+  });
+  latestSubmitArgsRef.current = {
+    validDraftPhotos,
+    selectedLga,
+    linkedProjectId: linkedProject?.id ?? null,
+    getReporterName,
+    onSubmitAnalyze,
+  };
+
   const stopRecordingAndSend = useCallback(async () => {
     if (isStoppingRef.current) return;
     isStoppingRef.current = true;
+    recordingActiveRef.current = false;
 
     if (timerRef.current !== null) {
       window.clearInterval(timerRef.current);
@@ -199,41 +238,52 @@ export function SpeakTab({
       return;
     }
 
+    setIsEncodingAudio(true);
+    setMicError(null);
+
     try {
-      const wavBase64 = await activeRecorder.stop();
-      if (!wavBase64) {
+      const recorded = await activeRecorder.stop();
+      if (!recorded || !recorded.base64) {
         setMicError(
-          'No audio captured. Tap the mic and speak clearly, or type instead.'
+          'No speech detected — tap the green Speak button, speak clearly for at least 1 second, then tap Stop.'
         );
-        isStoppingRef.current = false;
         return;
       }
 
-      await onSubmitAnalyze({
-        audioBase64Wav: wavBase64,
-        photoDataUrl: validDraftPhotos[0] ?? null,
-        photoDataUrls: validDraftPhotos,
-        lga: selectedLga,
-        linkedProjectId: linkedProject?.id ?? null,
-        reporterName: getReporterName(),
+      const {
+        validDraftPhotos: latestPhotos,
+        selectedLga: latestLga,
+        linkedProjectId: latestProjectId,
+        getReporterName: latestReporterName,
+        onSubmitAnalyze: submitFn,
+      } = latestSubmitArgsRef.current;
+
+      await submitFn({
+        audioBase64: recorded.base64,
+        audioMimeType: recorded.mimeType,
+        ...(recorded.mimeType === 'audio/wav'
+          ? { audioBase64Wav: recorded.base64 }
+          : {}),
+        photoDataUrl: latestPhotos[0] ?? null,
+        photoDataUrls: latestPhotos,
+        lga: latestLga,
+        linkedProjectId: latestProjectId,
+        reporterName: latestReporterName(),
       });
     } catch {
       setMicError(
-        'Could not process audio recording. Please try again or type instead.'
+        'Could not process your voice recording. Tap Retry to try again, or type your report below.'
       );
     } finally {
+      setIsEncodingAudio(false);
       isStoppingRef.current = false;
     }
-  }, [
-    validDraftPhotos,
-    getReporterName,
-    linkedProject?.id,
-    onSubmitAnalyze,
-    selectedLga,
-  ]);
+  }, []);
 
   const startRecording = useCallback(async () => {
-    if (isAnalyzing || isRecording) return;
+    if (isBusySubmitting || recordingActiveRef.current || isStoppingRef.current) {
+      return;
+    }
     setMicError(null);
 
     // Silently wake up 9jaLingo TTS container in the background while the citizen speaks
@@ -244,6 +294,7 @@ export function SpeakTab({
         setAudioLevel(level);
       });
       recorderRef.current = recorder;
+      recordingActiveRef.current = true;
       setIsRecording(true);
       setSecondsLeft(MAX_RECORDING_SECONDS);
 
@@ -257,14 +308,16 @@ export function SpeakTab({
         }
       }, 250);
     } catch {
+      recordingActiveRef.current = false;
       setMicError(
-        'Microphone access was denied or unavailable. Allow mic access or use "Type instead".'
+        'Microphone access was denied or unavailable. Allow mic access and tap Retry, or type your report below.'
       );
     }
-  }, [isAnalyzing, isRecording, stopRecordingAndSend]);
+  }, [isBusySubmitting, stopRecordingAndSend]);
 
   useEffect(() => {
     return () => {
+      recordingActiveRef.current = false;
       if (timerRef.current !== null) {
         window.clearInterval(timerRef.current);
       }
@@ -276,8 +329,8 @@ export function SpeakTab({
   }, []);
 
   const handleMicTap = () => {
-    if (isAnalyzing) return;
-    if (isRecording) {
+    if (isBusySubmitting) return;
+    if (isRecording || recordingActiveRef.current || recorderRef.current) {
       void stopRecordingAndSend();
     } else {
       void startRecording();
@@ -287,7 +340,7 @@ export function SpeakTab({
   const handleTypedSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = typedText.trim();
-    if (!cleaned || isAnalyzing) return;
+    if (!cleaned || isBusySubmitting) return;
     setMicError(null);
 
     // Silently wake up 9jaLingo TTS container in the background on typed submission
@@ -397,16 +450,24 @@ export function SpeakTab({
         <div className="flex flex-col items-center text-center">
           <p className="text-xs font-medium text-slate-500 whitespace-nowrap">
             {isRecording
-              ? 'Listening... tap stop to upload'
-              : isAnalyzing
-              ? 'Recording report...'
+              ? 'Listening... tap Stop to upload'
+              : isBusySubmitting
+              ? analyzeStage === 'uploading'
+                ? 'Uploading voice report...'
+                : 'Analyzing & tagging...'
               : 'Speak in English, Pidgin, Yoruba, or Hausa'}
           </p>
 
           {/* 76px Mic + Soft Translucent Halo + Thin 2px SVG Countdown Ring */}
           <div className="relative my-4 flex items-center justify-center w-[104px] h-[104px]">
+            <span
+              aria-hidden="true"
+              className={`pointer-events-none absolute inset-1.5 rounded-full transition-colors ${
+                isRecording ? 'bg-red-500/12' : 'bg-emerald-500/10'
+              }`}
+            />
             <svg
-              className="absolute inset-0 w-[104px] h-[104px] -rotate-90 pointer-events-none"
+              className="pointer-events-none absolute inset-0 w-[104px] h-[104px] -rotate-90"
               viewBox="0 0 104 104"
               aria-hidden="true"
             >
@@ -417,6 +478,7 @@ export function SpeakTab({
                 fill="none"
                 stroke="#E2E8F0"
                 strokeWidth="2"
+                className="pointer-events-none"
               />
               {isRecording && (
                 <circle
@@ -429,38 +491,42 @@ export function SpeakTab({
                   strokeLinecap="round"
                   strokeDasharray={RING_CIRCUMFERENCE}
                   strokeDashoffset={strokeDashoffset}
-                  className="transition-[stroke-dashoffset] duration-200 ease-linear"
+                  className="pointer-events-none transition-[stroke-dashoffset] duration-200 ease-linear"
                 />
               )}
             </svg>
 
             <button
               type="button"
-              disabled={isAnalyzing}
+              disabled={isBusySubmitting}
               onClick={handleMicTap}
               aria-label={
-                isAnalyzing
-                  ? 'Recording report'
+                isBusySubmitting
+                  ? analyzeStage === 'uploading'
+                    ? 'Uploading voice report'
+                    : 'Analyzing and tagging report'
                   : isRecording
                   ? `Stop recording and upload (${secondsLeft} seconds left)`
                   : 'Start voice recording'
               }
-              className={`relative z-10 w-[76px] h-[76px] rounded-full ring-8 ring-emerald-500/10 flex flex-col items-center justify-center text-white shadow-sm transition-transform active:scale-95 cursor-pointer disabled:cursor-wait ${
+              className={`relative z-20 w-[76px] h-[76px] rounded-full flex flex-col items-center justify-center text-white shadow-sm transition-transform active:scale-95 cursor-pointer disabled:cursor-wait ${
                 isRecording
-                  ? 'bg-[#DC2626] hover:bg-[#B91C1C] ring-red-500/15'
+                  ? 'bg-[#DC2626] hover:bg-[#B91C1C]'
                   : 'bg-[#047857] hover:bg-[#065F46]'
               }`}
             >
-              {isAnalyzing ? (
-                <Loader2 className="w-6 h-6 animate-spin" aria-hidden="true" />
+              {isBusySubmitting ? (
+                <Loader2 className="w-6 h-6 animate-spin pointer-events-none" aria-hidden="true" />
               ) : isRecording ? (
-                <Square className="w-5 h-5 fill-white" aria-hidden="true" />
+                <Square className="w-5 h-5 fill-white pointer-events-none" aria-hidden="true" />
               ) : (
-                <Mic className="w-6 h-6" strokeWidth={2} aria-hidden="true" />
+                <Mic className="w-6 h-6 pointer-events-none" strokeWidth={2} aria-hidden="true" />
               )}
-              <span className="text-[11px] font-semibold mt-0.5 font-mono-data leading-none">
-                {isAnalyzing
-                  ? 'Saving'
+              <span className="text-[11px] font-semibold mt-0.5 font-mono-data leading-none pointer-events-none">
+                {isBusySubmitting
+                  ? analyzeStage === 'uploading'
+                    ? 'Sending'
+                    : 'Tagging'
                   : isRecording
                   ? `${secondsLeft}s`
                   : 'Speak'}
@@ -490,9 +556,14 @@ export function SpeakTab({
                   Listening...
                 </span>
               </div>
-            ) : isAnalyzing ? (
-              <span className="text-xs font-semibold text-[#047857]">
-                Recording report...
+            ) : isBusySubmitting ? (
+              <span
+                role="status"
+                className="text-xs font-semibold text-[#047857]"
+              >
+                {analyzeStage === 'uploading'
+                  ? 'Uploading voice report...'
+                  : 'Analyzing & tagging...'}
               </span>
             ) : (
               <span className="text-xs text-slate-400 tabular-nums">
@@ -506,9 +577,9 @@ export function SpeakTab({
         <div className="grid grid-cols-2 gap-3">
           <button
             type="button"
-            disabled={isAnalyzing || draftPhotoCount >= MAX_DRAFT_PHOTOS}
+            disabled={isBusySubmitting || draftPhotoCount >= MAX_DRAFT_PHOTOS}
             onClick={onOpenCameraForDraft}
-            className="min-h-[48px] px-3.5 rounded-xl border border-slate-200/90 bg-slate-50/70 hover:bg-emerald-50 hover:border-emerald-200 text-slate-800 text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-55"
+            className="min-h-[48px] px-3.5 rounded-xl border border-slate-200/90 bg-slate-50/70 hover:bg-emerald-50 hover:border-emerald-200 text-slate-800 text-xs font-semibold flex items-center justify-center gap-2 active:scale-[0.97] transition-[transform,background-color,border-color,color] duration-150 ease-out cursor-pointer disabled:opacity-55"
           >
             <Camera
               className="w-4 h-4 text-[#047857] shrink-0"
@@ -526,10 +597,10 @@ export function SpeakTab({
 
           <button
             type="button"
-            disabled={isAnalyzing}
+            disabled={isBusySubmitting}
             aria-pressed={isAnonymous}
             onClick={() => setIsAnonymous((prev) => !prev)}
-            className={`min-h-[48px] px-3.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60 ${
+            className={`min-h-[48px] px-3.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 active:scale-[0.97] transition-[transform,background-color,border-color,color] duration-150 ease-out cursor-pointer disabled:opacity-60 ${
               isAnonymous
                 ? 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100/70'
                 : 'bg-slate-50/70 border-slate-200/90 text-slate-700 hover:bg-slate-100'
@@ -554,7 +625,7 @@ export function SpeakTab({
           </button>
         </div>
 
-        {/* Optional Nickname Input when Anonymous is toggled off */}
+        {/* Optional Nickname Input when Anonymous is toggled off (16px prevents mobile browser zoom) */}
         {!isAnonymous && (
           <div>
             <label htmlFor="citizen-nickname" className="sr-only">
@@ -569,7 +640,7 @@ export function SpeakTab({
               onFocus={handleMobileInputFocus}
               onChange={(e) => setNickname(e.target.value)}
               placeholder="Optional label (e.g. Tanke Resident)"
-              className="w-full min-h-[48px] px-4 rounded-xl border border-slate-200/90 bg-slate-50/60 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#047857] focus:bg-white transition-colors scroll-mb-28"
+              className="w-full min-h-[48px] px-4 rounded-xl border border-slate-200/90 bg-slate-50/60 text-[16px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#047857] focus:bg-white transition-colors duration-150 ease-out scroll-mb-28"
             />
           </div>
         )}
@@ -592,6 +663,7 @@ export function SpeakTab({
                   <img
                     src={photoUrl}
                     alt={`Live stamped evidence ${index + 1}`}
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     onError={(e) => {
                       e.currentTarget.style.display = 'none';
@@ -602,7 +674,7 @@ export function SpeakTab({
                     type="button"
                     onClick={() => onRemoveDraftPhoto(index)}
                     aria-label={`Remove attached photo ${index + 1}`}
-                    className="absolute top-1.5 right-1.5 w-7 h-7 rounded-full bg-slate-950/80 text-white flex items-center justify-center hover:bg-slate-950 cursor-pointer"
+                    className="absolute top-1.5 right-1.5 w-7 h-7 rounded-full bg-slate-950/80 text-white flex items-center justify-center hover:bg-slate-950 active:scale-[0.95] transition-transform duration-150 ease-out cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -612,9 +684,9 @@ export function SpeakTab({
               {draftPhotoCount < MAX_DRAFT_PHOTOS && (
                 <button
                   type="button"
-                  disabled={isAnalyzing}
+                  disabled={isBusySubmitting}
                   onClick={onOpenCameraForDraft}
-                  className="aspect-[4/3] rounded-xl border border-dashed border-emerald-300 bg-emerald-50/50 hover:bg-emerald-50 text-[#047857] flex flex-col items-center justify-center gap-1 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                  className="aspect-[4/3] rounded-xl border border-dashed border-emerald-300 bg-emerald-50/50 hover:bg-emerald-50 text-[#047857] flex flex-col items-center justify-center gap-1 text-[11px] font-semibold active:scale-[0.97] transition-[transform,background-color] duration-150 ease-out cursor-pointer disabled:opacity-50"
                 >
                   <Plus className="w-4 h-4" aria-hidden="true" />
                   <span>Add Photo</span>
@@ -624,83 +696,97 @@ export function SpeakTab({
           </div>
         )}
 
-        {/* Subtle "Type instead" link & expandable form */}
-        <div className="text-center">
+        {/* Direct Inline Report Input + Send Icon Button (16px prevents mobile zoom) */}
+        <form
+          onSubmit={handleTypedSubmit}
+          className="flex items-center gap-2 pt-0.5"
+        >
+          <label htmlFor="civic-message-input" className="sr-only">
+            Or type your report here
+          </label>
+          <input
+            id="civic-message-input"
+            type="text"
+            maxLength={1500}
+            enterKeyHint="send"
+            disabled={isBusySubmitting}
+            value={typedText}
+            onFocus={handleMobileInputFocus}
+            onChange={(e) => setTypedText(e.target.value)}
+            placeholder="Or type your report here..."
+            className="flex-1 min-w-0 min-h-[48px] px-4 rounded-xl border border-slate-200/90 bg-slate-50/70 text-[16px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#047857] focus:bg-white transition-colors duration-150 ease-out scroll-mb-28 disabled:opacity-60"
+          />
           <button
-            type="button"
-            aria-expanded={showTypeBox}
-            onClick={() => setShowTypeBox((prev) => !prev)}
-            className="min-h-[44px] px-4 rounded-xl text-xs font-semibold text-slate-500 hover:text-[#047857] hover:bg-slate-50 transition-colors duration-150 ease-out cursor-pointer"
+            type="submit"
+            disabled={isBusySubmitting || !typedText.trim()}
+            aria-label="Send typed report"
+            className="min-h-[48px] min-w-[48px] w-12 h-12 rounded-xl bg-[#047857] hover:bg-[#065F46] disabled:opacity-45 text-white flex items-center justify-center shrink-0 active:scale-[0.97] transition-[transform,background-color,opacity] duration-150 ease-out cursor-pointer disabled:cursor-not-allowed"
           >
-            {showTypeBox ? 'Hide text input' : 'Type instead'}
+            {isBusySubmitting ? (
+              <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <Send className="w-4 h-4" strokeWidth={2} aria-hidden="true" />
+            )}
           </button>
+        </form>
 
-          {showTypeBox && (
-            <form onSubmit={handleTypedSubmit} className="mt-2 space-y-3 text-left">
-              <label htmlFor="civic-message-input" className="sr-only">
-                Describe the issue or ask a civic question
-              </label>
-              <textarea
-                id="civic-message-input"
-                rows={3}
-                enterKeyHint="send"
-                value={typedText}
-                onFocus={handleMobileInputFocus}
-                onChange={(e) => setTypedText(e.target.value)}
-                placeholder="Type your report or civic question..."
-                className="w-full p-3.5 rounded-xl border border-slate-200/90 bg-slate-50/60 text-sm leading-relaxed text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#047857] focus:bg-white resize-none transition-colors scroll-mb-28"
-              />
-              <button
-                type="submit"
-                disabled={isAnalyzing || !typedText.trim()}
-                className="w-full min-h-[48px] px-4 rounded-xl bg-[#047857] hover:bg-[#065F46] disabled:opacity-50 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
-              >
-                <Send className="w-4 h-4" aria-hidden="true" />
-                <span>Send Report</span>
-              </button>
-            </form>
-          )}
-        </div>
-
-        {/* Inline Mic Permission Error */}
+        {/* Inline Mic / Audio Capture Error with Retry CTA */}
         {micError && (
           <div
             role="alert"
-            className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-3 text-xs leading-relaxed text-amber-900 flex items-start gap-2.5"
+            className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-3 text-xs leading-relaxed text-amber-950 flex items-center justify-between gap-3"
           >
-            <AlertTriangle
-              className="w-4 h-4 text-amber-700 shrink-0 mt-0.5"
-              aria-hidden="true"
-            />
-            <span>{micError}</span>
+            <div className="flex items-start gap-2.5 min-w-0">
+              <AlertTriangle
+                className="w-4 h-4 text-amber-700 shrink-0 mt-0.5"
+                aria-hidden="true"
+              />
+              <span>{micError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setMicError(null);
+                void startRecording();
+              }}
+              className="min-h-[38px] px-3 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold shrink-0 transition-colors cursor-pointer"
+            >
+              Retry
+            </button>
           </div>
         )}
 
-        {/* Inline Retry Banner (preserves audio, text, and photos) */}
+        {/* Inline API Error & Retry Banner (preserves audio, text, and photos) */}
         {analyzeError && (
-          <button
-            type="button"
+          <div
             role="alert"
-            onClick={() => {
-              if (hasPendingRetry) {
-                void onRetryAnalyze();
-              }
-            }}
-            className="w-full min-h-[52px] px-4 py-3 rounded-xl bg-amber-50 hover:bg-amber-100/80 border border-amber-200 text-amber-950 text-left flex items-center gap-3 transition-colors cursor-pointer"
+            className="w-full px-3.5 py-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 flex items-center justify-between gap-3"
           >
-            <AlertTriangle
-              className="w-4 h-4 text-amber-700 shrink-0"
-              aria-hidden="true"
-            />
-            <span className="min-w-0 flex-1">
-              <span className="block text-sm font-semibold leading-tight">
-                {analyzeError}
-              </span>
-              <span className="block text-[11px] text-amber-800 mt-0.5 truncate">
-                Your recording, text, and photos are kept safe.
-              </span>
-            </span>
-          </button>
+            <div className="flex items-start gap-2.5 min-w-0">
+              <AlertTriangle
+                className="w-4 h-4 text-amber-700 shrink-0 mt-0.5"
+                aria-hidden="true"
+              />
+              <div className="min-w-0">
+                <p className="text-xs font-semibold leading-snug">
+                  {analyzeError}
+                </p>
+                <p className="text-[11px] text-amber-800 mt-0.5">
+                  Your recording, text, and photos are kept safe.
+                </p>
+              </div>
+            </div>
+            {hasPendingRetry && (
+              <button
+                type="button"
+                disabled={isBusySubmitting}
+                onClick={() => void onRetryAnalyze()}
+                className="min-h-[38px] px-3.5 rounded-lg bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-semibold shrink-0 transition-colors cursor-pointer"
+              >
+                Retry
+              </button>
+            )}
+          </div>
         )}
       </section>
 
@@ -717,6 +803,7 @@ export function SpeakTab({
             )}
             playbackPhase={resultPlaybackPhase}
             activeSpeechLang={resultSpeechLang}
+            voiceMeta={resultVoiceMeta}
             isVerifyingPhoto={isVerifyingPhoto}
             photoVerifyError={photoVerifyError}
             onSelectSpeakLanguage={onSelectSpeakResultLanguage}
@@ -733,12 +820,14 @@ export function SpeakTab({
         )}
       </div>
 
-      {/* Live LGA Community Pulse */}
-      <section aria-label="Community Pulse" className="space-y-4">
+      {/* Live Local Reports Feed */}
+      <section aria-label="Local Reports" className="space-y-4">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
             <h2 className="font-display font-bold text-base text-slate-900 truncate">
-              {pulseScope === 'all' ? 'All Kwara Pulse' : `${selectedLga} Pulse`}
+              {pulseScope === 'all'
+                ? 'Reports Across Kwara'
+                : `Reports in ${selectedLga}`}
             </h2>
             <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
               {pulseReports.length}{' '}
@@ -748,7 +837,7 @@ export function SpeakTab({
 
           <div
             role="tablist"
-            aria-label="Community pulse area filter"
+            aria-label="Reports area filter"
             className="flex items-center bg-slate-100 p-0.5 rounded-xl border border-slate-200/80 shrink-0"
           >
             <button
@@ -900,16 +989,19 @@ export function SpeakTab({
                   )}
 
                   {reportPhotos.length === 1 && (
-                    <img
-                      src={reportPhotos[0]}
-                      alt={`Stamped proof for ${report.id}`}
-                      referrerPolicy="no-referrer"
-                      loading="lazy"
-                      onError={(e) => {
-                        e.currentTarget.style.display = 'none';
-                      }}
-                      className="w-full h-40 object-cover rounded-xl border border-slate-200/80 bg-slate-100"
-                    />
+                    <div className="w-full aspect-video rounded-xl overflow-hidden border border-slate-200/80 bg-slate-100">
+                      <img
+                        src={reportPhotos[0]}
+                        alt={`Stamped proof for ${report.id}`}
+                        referrerPolicy="no-referrer"
+                        loading="lazy"
+                        decoding="async"
+                        onError={(e) => {
+                          e.currentTarget.style.display = 'none';
+                        }}
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
                   )}
 
                   {reportPhotos.length > 1 && (
@@ -919,17 +1011,22 @@ export function SpeakTab({
                       }`}
                     >
                       {reportPhotos.map((photoUrl, idx) => (
-                        <img
+                        <div
                           key={`${report.id}-photo-${idx}`}
-                          src={photoUrl}
-                          alt={`Stamped proof ${idx + 1} for ${report.id}`}
-                          referrerPolicy="no-referrer"
-                          loading="lazy"
-                          onError={(e) => {
-                            e.currentTarget.style.display = 'none';
-                          }}
-                          className="w-full h-28 object-cover rounded-xl border border-slate-200/80 bg-slate-100"
-                        />
+                          className="w-full h-28 rounded-xl overflow-hidden border border-slate-200/80 bg-slate-100"
+                        >
+                          <img
+                            src={photoUrl}
+                            alt={`Stamped proof ${idx + 1} for ${report.id}`}
+                            referrerPolicy="no-referrer"
+                            loading="lazy"
+                            decoding="async"
+                            onError={(e) => {
+                              e.currentTarget.style.display = 'none';
+                            }}
+                            className="w-full h-full object-cover"
+                          />
+                        </div>
                       ))}
                     </div>
                   )}
@@ -943,10 +1040,10 @@ export function SpeakTab({
                     </div>
                   )}
 
-                  {/* Action Row — guaranteed single-line fit at 375px */}
-                  <div className="pt-1 flex items-center justify-between gap-1.5">
+                  {/* Action Row — matched h-10 height & guaranteed single-line fit at 375px */}
+                  <div className="pt-1 flex items-center justify-between gap-2">
                     {isOwnReport ? (
-                      <span className="min-h-[44px] px-3 rounded-xl bg-emerald-50/80 border border-emerald-200/70 text-[#047857] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
+                      <span className="h-10 px-3 rounded-xl bg-emerald-50/80 border border-emerald-200/70 text-[#047857] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
                         <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                         <span>Your Report</span>
                       </span>
@@ -956,7 +1053,7 @@ export function SpeakTab({
                         aria-pressed={hasConfirmed}
                         aria-label={`Confirm issue ${report.id}, currently ${report.confirmations} confirmations`}
                         onClick={() => onToggleConfirm(report.id)}
-                        className={`min-h-[44px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors duration-150 ease-out cursor-pointer ${
+                        className={`h-10 px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 active:scale-[0.97] transition-[transform,background-color,border-color,color] duration-150 ease-out cursor-pointer ${
                           hasConfirmed
                             ? 'bg-[#047857] border-[#047857] text-white'
                             : 'bg-slate-50/70 border-slate-200/85 text-slate-800 hover:bg-emerald-50 hover:border-emerald-200'
@@ -964,12 +1061,15 @@ export function SpeakTab({
                       >
                         <ThumbsUp className="w-3.5 h-3.5 shrink-0" strokeWidth={1.9} aria-hidden="true" />
                         <span className="tabular-nums whitespace-nowrap">
-                          Me Too · {Math.max(1, report.confirmations)}
+                          Me Too ·{' '}
+                          {report.confirmations > 999
+                            ? '999+'
+                            : Math.max(1, report.confirmations)}
                         </span>
                       </button>
                     )}
 
-                    <div className="flex items-center gap-1 shrink-0">
+                    <div className="flex items-center gap-1.5 shrink-0">
                       <ListenLanguageButton
                         variant="compact"
                         align="right"
@@ -979,6 +1079,7 @@ export function SpeakTab({
                         activeLanguage={
                           isPulseAudioTarget ? speakingPulseLang : null
                         }
+                        voiceMeta={isPulseAudioTarget ? pulseVoiceMeta : null}
                         ariaLabel={`Listen to ${report.id}`}
                         stopAriaLabel={`Stop audio for ${report.id}`}
                         onSelectLanguage={(lang) =>
@@ -990,7 +1091,7 @@ export function SpeakTab({
                       <button
                         type="button"
                         onClick={() => onViewInMyReports(report.id)}
-                        className="min-h-[44px] px-2 rounded-xl text-xs font-semibold text-slate-500 hover:text-[#047857] hover:bg-slate-50 transition-colors duration-150 ease-out cursor-pointer whitespace-nowrap shrink-0"
+                        className="h-10 px-2 rounded-xl text-xs font-semibold text-slate-500 hover:text-[#047857] hover:bg-slate-50 active:scale-[0.97] transition-[transform,colors] duration-150 ease-out cursor-pointer whitespace-nowrap shrink-0"
                       >
                         Track ID
                       </button>

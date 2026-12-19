@@ -1,5 +1,9 @@
 import { Camera, CheckCircle2, Clock, MapPin, RefreshCw, ShieldCheck, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  detectNearestKwaraArea,
+  formatLgaWithArea,
+} from '../shared/kwaraData.ts';
 import type { KwaraLga } from '../shared/types.ts';
 import {
   captureStampedFrame,
@@ -10,6 +14,8 @@ interface LiveCameraModalProps {
   isOpen: boolean;
   lga: KwaraLga;
   coords: { lat: number; lng: number };
+  landmark?: string | null;
+  photoCountLabel?: string | null;
   onCapture: (stampedDataUrl: string) => void;
   onClose: () => void;
 }
@@ -18,6 +24,8 @@ export function LiveCameraModal({
   isOpen,
   lga,
   coords,
+  landmark,
+  photoCountLabel,
   onCapture,
   onClose,
 }: LiveCameraModalProps) {
@@ -29,6 +37,10 @@ export function LiveCameraModal({
   );
   const [errorMessage, setErrorMessage] = useState<string>('');
   const [liveTime, setLiveTime] = useState<string>(() => formatWatTimestamp());
+
+  const areaName =
+    landmark?.trim() || detectNearestKwaraArea(coords.lat, coords.lng, lga);
+  const lgaWithArea = formatLgaWithArea(lga, areaName);
 
   const stopStream = useCallback(() => {
     if (streamRef.current) {
@@ -113,7 +125,8 @@ export function LiveCameraModal({
         videoRef.current,
         lga,
         coords.lat,
-        coords.lng
+        coords.lng,
+        landmark
       );
       stopStream();
       onCapture(dataUrl);
@@ -140,14 +153,21 @@ export function LiveCameraModal({
               aria-hidden="true"
             />
             <div className="min-w-0">
-              <h2
-                id="live-camera-title"
-                className="font-display font-bold text-sm leading-tight truncate"
-              >
-                Live Evidence Camera
-              </h2>
+              <div className="flex items-center gap-2">
+                <h2
+                  id="live-camera-title"
+                  className="font-display font-bold text-sm leading-tight truncate"
+                >
+                  Live Evidence Camera
+                </h2>
+                {photoCountLabel && (
+                  <span className="text-[10px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 px-2 py-0.5 rounded-full shrink-0">
+                    {photoCountLabel}
+                  </span>
+                )}
+              </div>
               <p className="text-[11px] text-slate-300 truncate">
-                Live capture only · Auto-stamped with GPS & WAT
+                Live capture only · Permanent Timestamp Camera stamp
               </p>
             </div>
           </div>
@@ -205,26 +225,24 @@ export function LiveCameraModal({
                 </div>
               )}
 
-              {/* Live translucent GPS + WAT verification overlay */}
-              <div className="absolute bottom-3 inset-x-3 bg-slate-950/80 backdrop-blur-md border border-white/15 rounded-xl px-3.5 py-2.5 text-[11px] leading-snug space-y-1">
-                <div className="font-semibold text-emerald-300 flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
-                    <MapPin className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    <span className="truncate">{lga}, Kwara State</span>
-                  </span>
-                  <span className="font-mono-data text-white/90 shrink-0">
-                    {coords.lat.toFixed(4)}, {coords.lng.toFixed(4)}
+              {/* Live 3-line Timestamp Camera evidence overlay */}
+              <div className="absolute bottom-3 inset-x-3 bg-slate-950/85 backdrop-blur-md border border-white/15 rounded-xl px-3.5 py-2.5 text-[11px] leading-snug space-y-1">
+                <div className="font-semibold text-emerald-300 flex items-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span className="truncate">
+                    KwaraTrack Live Evidence · ✓ Camera Verified
                   </span>
                 </div>
-                <div className="text-slate-200 font-mono-data flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5">
-                    <Clock className="w-3.5 h-3.5 text-slate-300 shrink-0" aria-hidden="true" />
-                    <span>{liveTime}</span>
+                <div className="text-white flex items-center gap-1.5 min-w-0">
+                  <MapPin className="w-3.5 h-3.5 text-emerald-300 shrink-0" aria-hidden="true" />
+                  <span className="truncate font-medium">
+                    {lgaWithArea}, Kwara State · ({coords.lat.toFixed(4)},{' '}
+                    {coords.lng.toFixed(4)})
                   </span>
-                  <span className="inline-flex items-center gap-1 text-emerald-300 font-sans font-semibold">
-                    <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Live Verified</span>
-                  </span>
+                </div>
+                <div className="text-slate-200 font-mono-data flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5 text-slate-300 shrink-0" aria-hidden="true" />
+                  <span>{liveTime}</span>
                 </div>
               </div>
             </>

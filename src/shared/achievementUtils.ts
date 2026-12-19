@@ -5,6 +5,8 @@ import type {
   CivicReport,
   KwaraLga,
   KwaraMda,
+  KwaraProject,
+  ProjectSector,
 } from './types.ts';
 
 export const ACHIEVEMENT_MONTHS: readonly AchievementMonth[] = [
@@ -47,6 +49,8 @@ export function mapAgencyToAchievementSector(
       return 'Health';
     case 'Ministry of Works & Transport':
       return 'Works';
+    case 'Ministry of Energy (Power / IBEDC Liaison)':
+      return 'Energy';
     case 'Kwara Water Corporation / RUWASA':
       return 'Water';
     case 'Ministry of Education':
@@ -105,6 +109,56 @@ export function buildAchievementFromResolvedReport(
   };
 }
 
+export function mapProjectSectorToAchievementSector(
+  sector: ProjectSector
+): AchievementSector {
+  switch (sector) {
+    case 'Roads':
+      return 'Roads';
+    case 'Schools':
+      return 'Schools';
+    case 'Health':
+      return 'Health';
+    case 'Water':
+      return 'Water';
+    case 'Environment':
+      return 'Environment';
+  }
+}
+
+export function buildAchievementFromCompletedProject(
+  project: KwaraProject,
+  now: Date = new Date()
+): AchievementEntry {
+  const year = now.getUTCFullYear();
+  const monthIdx = now.getUTCMonth();
+  const month = ACHIEVEMENT_MONTHS[monthIdx] || 'Dec';
+  const day = String(now.getUTCDate()).padStart(2, '0');
+  const monthNum = String(monthIdx + 1).padStart(2, '0');
+  const completedDate = `${year}-${monthNum}-${day}`;
+
+  const impactNote = project.summary.trim()
+    ? project.summary.trim()
+    : `Completed ${project.sector.toLowerCase()} delivery by ${project.agency} in ${project.lga} LGA (${project.id}).`;
+
+  return {
+    id: `ACH-${project.id}`,
+    title: project.title.trim(),
+    lga: project.lga,
+    agency: project.agency,
+    sector: mapProjectSectorToAchievementSector(project.sector),
+    year,
+    month,
+    completed_date: completedDate,
+    citizen_verifications: 1,
+    impact_note: impactNote,
+    source_report_id: null,
+    source_project_id: project.id,
+    photo_data_url: project.photo_data_url || null,
+    official_reply: null,
+  };
+}
+
 export function sortAchievementsNewestFirst(
   items: readonly AchievementEntry[]
 ): AchievementEntry[] {
@@ -114,9 +168,9 @@ export function sortAchievementsNewestFirst(
     if (b.year !== a.year) return b.year - a.year;
     const monthDiff = MONTH_INDEX[b.month] - MONTH_INDEX[a.month];
     if (monthDiff !== 0) return monthDiff;
-    // Prefer live promoted citizen reports above static seed entries on same date
-    const aPromoted = a.source_report_id ? 1 : 0;
-    const bPromoted = b.source_report_id ? 1 : 0;
+    // Prefer live promoted items above static seed entries on same date
+    const aPromoted = a.source_report_id || a.source_project_id ? 1 : 0;
+    const bPromoted = b.source_report_id || b.source_project_id ? 1 : 0;
     if (bPromoted !== aPromoted) return bPromoted - aPromoted;
     return b.citizen_verifications - a.citizen_verifications;
   });

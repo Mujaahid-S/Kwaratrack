@@ -4,6 +4,7 @@ import { SEED_ACHIEVEMENTS, isKwaraLga } from '../shared/kwaraData.ts';
 const KEYS = {
   myReportIds: 'kwaratrack_my_report_ids_v1',
   confirmedIds: 'kwaratrack_confirmed_ids_v1',
+  confirmedProjectIds: 'kwaratrack_confirmed_project_ids_v1',
   cachedState: 'kwaratrack_cached_state_v1',
   manualLga: 'kwaratrack_manual_lga_v1',
   deviceId: 'kwaratrack_device_id_v1',
@@ -57,6 +58,13 @@ export function addMyReportId(reportId: string): string[] {
   return next;
 }
 
+export function removeMyReportId(reportId: string): string[] {
+  const existing = loadMyReportIds();
+  const next = existing.filter((id) => id !== reportId);
+  writeStringArray(KEYS.myReportIds, next);
+  return next;
+}
+
 export function clearMyReportIds(): void {
   writeStringArray(KEYS.myReportIds, []);
 }
@@ -71,6 +79,18 @@ export function saveConfirmedIds(ids: string[]): void {
 
 export function clearConfirmedIds(): void {
   writeStringArray(KEYS.confirmedIds, []);
+}
+
+export function loadConfirmedProjectIds(): string[] {
+  return readStringArray(KEYS.confirmedProjectIds);
+}
+
+export function saveConfirmedProjectIds(ids: string[]): void {
+  writeStringArray(KEYS.confirmedProjectIds, ids);
+}
+
+export function clearConfirmedProjectIds(): void {
+  writeStringArray(KEYS.confirmedProjectIds, []);
 }
 
 export function saveCachedState(state: AppStatePayload): void {

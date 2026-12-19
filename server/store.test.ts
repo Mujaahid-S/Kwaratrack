@@ -189,3 +189,235 @@ test('CivicStore handles CIVIC_QUESTION, UNCONSTRUCTIVE, device-locked deduplica
   assert.equal(newOut.report?.linked_project_id, 'PRJ-08');
   assert.equal(store.getState().reports.length, 5);
 });
+
+test('CivicStore creates projects with auto LGA coordinates, updates progress, and promotes Completed projects to Achievement Ledger', () => {
+  const store = new CivicStore();
+
+  const created = store.createProject({
+    title: 'Baruten Rural Clinic Cold-Chain Solar',
+    lga: 'Baruten',
+    sector: 'Health',
+    agency: 'Ministry of Health',
+    status: 'Ongoing',
+    progress: 40,
+    summary: 'Solar battery bank for vaccine refrigeration in Kosubosu.',
+    photo_data_url: 'data:image/jpeg;base64,/9j/4AAQ',
+  });
+
+  assert.equal(created.id, 'PRJ-09');
+  assert.equal(created.lga, 'Baruten');
+  assert.equal(created.progress, 40);
+  assert.equal(created.lat, 9.18);
+  assert.equal(created.lng, 3.17);
+  assert.equal(store.getState().projects.length, 9);
+  assert.equal(store.getState().achievements.length, 6);
+
+  // Inline progress update keeps status Ongoing
+  const progressed = store.updateProject('PRJ-09', { progress: 75 });
+  assert.equal(progressed?.progress, 75);
+  assert.equal(progressed?.status, 'Ongoing');
+  assert.equal(store.getState().achievements.length, 6);
+
+  // Mark Completed sets 100% and promotes immediately into Achievement Ledger
+  const completed = store.updateProject('PRJ-09', { status: 'Completed' });
+  assert.equal(completed?.status, 'Completed');
+  assert.equal(completed?.progress, 100);
+
+  const afterComplete = store.getState();
+  assert.equal(afterComplete.achievements.length, 7);
+  const ledgerItem = afterComplete.achievements.find(
+    (a) => a.source_project_id === 'PRJ-09'
+  );
+  assert.ok(ledgerItem);
+  assert.equal(ledgerItem.title, 'Baruten Rural Clinic Cold-Chain Solar');
+  assert.equal(ledgerItem.lga, 'Baruten');
+  assert.equal(ledgerItem.photo_data_url, 'data:image/jpeg;base64,/9j/4AAQ');
+
+  // Updating already-completed seeded project PRJ-02 should NOT duplicate ACH-2026-01
+  store.updateProject('PRJ-02', { status: 'Completed', progress: 100 });
+  assert.equal(store.getState().achievements.length, 7);
+
+  // Reset restores initial 8 projects and 6 achievements
+  const resetState = store.reset();
+  assert.equal(resetState.projects.length, 8);
+  assert.equal(resetState.achievements.length, 6);
+});
+
+test('CivicStore blocks self-confirmations on creator deviceId and authorizes citizen inline edits by deviceId', () => {
+  const store = new CivicStore();
+
+  const newTriage: TriageResult = {
+    classification: 'Constructive',
+    intent: 'REPORT_ISSUE',
+    detected_lga: 'Ilorin South',
+    detected_language: 'Pidgin',
+    transcript: 'No light for Tanke since Monday.',
+    formal_summary: 'Power outage at Tanke Junction since Monday.',
+    photo_verification: 'No Photo',
+    urgency: 'High',
+    assigned_agency: 'Ministry of Energy (Power / IBEDC Liaison)',
+    matched_existing_issue_id: null,
+    citizen_reply: 'Your report is uploaded and routed to the relevant agency.',
+  };
+
+  const created = store.applyTriageResult(newTriage, {
+    deviceId: 'dev_owner_99',
+  });
+  assert.equal(created.report?.id, 'KWT-105');
+  assert.equal(created.report?.confirmations, 1);
+  assert.equal(created.report?.createdByDeviceId, 'dev_owner_99');
+
+  // Creator cannot confirm their own report
+  const selfConfirm = store.confirmReport('KWT-105', 'add', 'dev_owner_99');
+  assert.equal(selfConfirm?.self_report, true);
+  assert.equal(selfConfirm?.report.confirmations, 1);
+
+  // Another device can confirm and remove confirmation cleanly (floor = 1)
+  const otherConfirm = store.confirmReport('KWT-105', 'add', 'dev_neighbor_44');
+  assert.equal(otherConfirm?.self_report, false);
+  assert.equal(otherConfirm?.report.confirmations, 2);
+
+  const otherRemove = store.confirmReport(
+    'KWT-105',
+    'remove',
+    'dev_neighbor_44'
+  );
+  assert.equal(otherRemove?.self_report, false);
+  assert.equal(otherRemove?.report.confirmations, 1);
+
+  // Unauthorized device cannot edit the report
+  const forbiddenEdit = store.editCitizenReport(
+    'KWT-105',
+    'Hijacked text',
+    'dev_neighbor_44'
+  );
+  assert.equal(forbiddenEdit.status, 'forbidden');
+
+  // Creator device can edit the report summary cleanly
+  const allowedEdit = store.editCitizenReport(
+    'KWT-105',
+    'Updated power outage summary at Tanke Junction.',
+    'dev_owner_99'
+  );
+  assert.equal(allowedEdit.status, 'ok');
+  if (allowedEdit.status === 'ok') {
+    assert.equal(
+      allowedEdit.report.formal_summary,
+      'Updated power outage summary at Tanke Junction.'
+    );
+  }
+});
+
+test('CivicStore enforces ownership on deleteReport, supports Agency delete for reports/flagged/projects, multi-photo replace, and 1-per-device Confirm Progress', () => {
+  const store = new CivicStore();
+
+  const photoA = 'data:image/jpeg;base64,AAAA';
+  const photoB = 'data:image/jpeg;base64,BBBB';
+  const photoC = 'data:image/jpeg;base64,CCCC';
+
+  const created = store.applyTriageResult(
+    {
+      classification: 'Constructive',
+      intent: 'REPORT_ISSUE',
+      detected_lga: 'Ilorin West',
+      detected_language: 'English',
+      transcript: 'Flooded culvert near Asa Dam road.',
+      formal_summary: 'Flooded culvert near Asa Dam road.',
+      photo_verification: 'Photo Mismatch',
+      photo_reason: 'Photo appears to show an indoor ceiling rather than a road culvert.',
+      urgency: 'High',
+      assigned_agency: 'Ministry of Works & Transport',
+      matched_existing_issue_id: null,
+      citizen_reply: 'Your report is uploaded and tagged for review.',
+    },
+    {
+      deviceId: 'dev_creator_77',
+      photoDataUrls: [photoA, photoB],
+    }
+  );
+
+  assert.equal(created.report?.id, 'KWT-105');
+  assert.deepEqual(created.report?.photo_data_urls, [photoA, photoB]);
+  assert.equal(created.report?.photo_verification, 'Photo Mismatch');
+  assert.equal(
+    created.report?.photo_reason,
+    'Photo appears to show an indoor ceiling rather than a road culvert.'
+  );
+
+  // Replace photo clears mismatch when AI verifies Matched
+  const replaced = store.attachVerifiedPhoto(
+    'KWT-105',
+    [photoC],
+    'Matched',
+    'Photo clearly shows blocked concrete drainage along Asa Dam.',
+    true
+  );
+  assert.deepEqual(replaced?.photo_data_urls, [photoC]);
+  assert.equal(replaced?.photo_verification, 'Matched');
+  assert.equal(
+    replaced?.photo_reason,
+    'Photo clearly shows blocked concrete drainage along Asa Dam.'
+  );
+
+  // Wrong citizen device cannot delete KWT-105
+  assert.equal(
+    store.deleteReport('KWT-105', { deviceId: 'dev_intruder' }).status,
+    'forbidden'
+  );
+  // Creator device can delete KWT-105
+  assert.equal(
+    store.deleteReport('KWT-105', { deviceId: 'dev_creator_77' }).status,
+    'ok'
+  );
+  assert.equal(store.getReportById('KWT-105'), undefined);
+
+  // Agency can delete any seeded report, flagged log, and project
+  assert.equal(store.deleteReport('KWT-104', { isAgency: true }).status, 'ok');
+  assert.equal(store.getReportById('KWT-104'), undefined);
+
+  assert.equal(store.deleteFlaggedLog('KWT-F01'), true);
+  assert.equal(store.getState().flaggedLogs.length, 0);
+
+  // 1-per-device Confirm Progress on project PRJ-01
+  const initialCount = store.getProjectById('PRJ-01')?.progress_confirmations ?? 0;
+  const firstConfirm = store.confirmProjectProgress('PRJ-01', 'add', 'dev_c1');
+  assert.equal(firstConfirm?.already_confirmed, false);
+  assert.equal(firstConfirm?.project.progress_confirmations, initialCount + 1);
+
+  const dupConfirm = store.confirmProjectProgress('PRJ-01', 'add', 'dev_c1');
+  assert.equal(dupConfirm?.already_confirmed, true);
+  assert.equal(dupConfirm?.project.progress_confirmations, initialCount + 1);
+
+  const undoConfirm = store.confirmProjectProgress('PRJ-01', 'remove', 'dev_c1');
+  assert.equal(undoConfirm?.already_confirmed, false);
+  assert.equal(undoConfirm?.project.progress_confirmations, initialCount);
+
+  // Delete project removes it cleanly
+  assert.equal(store.deleteProject('PRJ-08'), true);
+  assert.equal(store.getProjectById('PRJ-08'), undefined);
+});
+
+test('CivicStore seeds original-language display_summary, 4-language translations, bidirectional project links, and caches new translations', () => {
+  const store = new CivicStore();
+  const state = store.getState();
+
+  const kwt101 = state.reports.find((r) => r.id === 'KWT-101');
+  assert.ok(kwt101);
+  assert.equal(kwt101.linked_project_id, 'PRJ-01');
+  assert.ok(kwt101.display_summary && kwt101.display_summary.includes('Tanke'));
+  assert.ok(kwt101.translations?.en);
+  assert.ok(kwt101.translations?.yo);
+  assert.ok(kwt101.translations?.ha);
+  assert.ok(kwt101.translations?.pcm);
+
+  store.cacheReportTranslation(
+    'KWT-104',
+    'yo',
+    'Ina oju ona ni Owode Market ko sise.'
+  );
+  assert.equal(
+    store.getReportById('KWT-104')?.translations?.yo,
+    'Ina oju ona ni Owode Market ko sise.'
+  );
+});
+

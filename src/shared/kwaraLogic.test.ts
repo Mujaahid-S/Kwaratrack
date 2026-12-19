@@ -5,12 +5,19 @@ import {
   KWARA_LGAS,
   KWARA_MDAS,
   SEED_PROJECTS,
+  detectNearestKwaraArea,
   detectNearestKwaraLga,
+  formatLgaWithArea,
   resolveKwaraLgaFromText,
 } from './kwaraData.ts';
 import {
+  applyNigerianSemanticAgencyRule,
+  getReportSummaryForLanguage,
+  isReportCommunityVerified,
   isValidPhotoDataUrl,
+  isValidProjectImageUrl,
   parseAndNormalizeTriageJson,
+  sanitizeReportPhotoUrls,
   sortAgencyReports,
   stripMarkdownJsonFences,
 } from './triageUtils.ts';
@@ -19,12 +26,29 @@ import {
   encodeChunksTo16kMonoWavBase64,
   encodePcmToWav,
 } from '../utils/wavEncoder.ts';
-import { buildEvidenceStampText } from '../utils/cameraStamp.ts';
+import {
+  buildEvidenceStampLines,
+  buildEvidenceStampText,
+} from '../utils/cameraStamp.ts';
 
-test('Kwara constants contain all 16 LGAs, 9 MDAs, and 8 pre-seeded projects', () => {
+test('Kwara constants contain all 16 LGAs, 10 MDAs (including Energy), and 8 pre-seeded projects with timelines', () => {
   assert.equal(KWARA_LGAS.length, 16);
-  assert.equal(KWARA_MDAS.length, 9);
+  assert.equal(KWARA_MDAS.length, 10);
+  assert.ok(KWARA_MDAS.includes('Ministry of Energy (Power / IBEDC Liaison)'));
   assert.equal(SEED_PROJECTS.length, 8);
+  for (const project of SEED_PROJECTS) {
+    assert.ok(project.timeline?.started);
+    assert.ok(project.timeline?.current_stage);
+    assert.ok(project.timeline?.target);
+    assert.ok(
+      typeof project.photo_data_url === 'string' &&
+        project.photo_data_url.startsWith(
+          'https://upload.wikimedia.org/wikipedia/commons/'
+        ),
+      `Expected Wikimedia Commons photo for ${project.id}`
+    );
+    assert.equal(isValidProjectImageUrl(project.photo_data_url), true);
+  }
 });
 
 test('detectNearestKwaraLga maps coordinates inside Kwara and silently defaults to Ilorin South outside Kwara', () => {
@@ -35,6 +59,18 @@ test('detectNearestKwaraLga maps coordinates inside Kwara and silently defaults 
   // Outside Kwara (Lagos & London) -> default Ilorin South
   assert.equal(detectNearestKwaraLga(6.5244, 3.3792), DEFAULT_LGA);
   assert.equal(detectNearestKwaraLga(51.5072, -0.1276), DEFAULT_LGA);
+});
+
+test('detectNearestKwaraArea and formatLgaWithArea produce crisp LGA (Nearest Area) labels', () => {
+  const tankeArea = detectNearestKwaraArea(8.4799, 4.6231, 'Ilorin South');
+  assert.equal(tankeArea, 'Tanke');
+  assert.equal(formatLgaWithArea('Ilorin South', tankeArea), 'Ilorin South (Tanke)');
+  assert.equal(
+    formatLgaWithArea('Ilorin West', 'Asa Dam'),
+    'Ilorin West (Asa Dam)'
+  );
+  // Avoid duplicate parentheses if area repeats LGA name
+  assert.equal(formatLgaWithArea('Offa', 'Offa'), 'Offa');
 });
 
 test('resolveKwaraLgaFromText overrides GPS when speech mentions specific Kwara towns', () => {
@@ -64,7 +100,7 @@ test('resolveKwaraLgaFromText overrides GPS when speech mentions specific Kwara 
   );
 });
 
-test('stripMarkdownJsonFences and parseAndNormalizeTriageJson handle markdown fences and enforce all 11 keys', () => {
+test('stripMarkdownJsonFences and parseAndNormalizeTriageJson handle markdown fences, photo_reason, and all keys', () => {
   const fenced = [
     '```json',
     JSON.stringify({
@@ -75,6 +111,7 @@ test('stripMarkdownJsonFences and parseAndNormalizeTriageJson handle markdown fe
       transcript: 'Useless contractor! Drainage block for Tanke junction!',
       formal_summary: 'Blocked drainage culvert at Tanke junction causing water overflow.',
       photo_verification: 'Matched',
+      photo_reason: 'Photo shows standing floodwater beside a blocked concrete culvert.',
       urgency: 'High',
       assigned_agency: 'Ministry of Works & Transport',
       matched_existing_issue_id: 'KWT-101',
@@ -85,25 +122,72 @@ test('stripMarkdownJsonFences and parseAndNormalizeTriageJson handle markdown fe
 
   assert.ok(stripMarkdownJsonFences(fenced).startsWith('{'));
 
-  const result = parseAndNormalizeTriageJson(fenced, {
+  const withoutPhoto = parseAndNormalizeTriageJson(fenced, {
     fallbackLga: 'Offa',
     hasPhoto: false,
     activeReportIdsInLga: (lga) => (lga === 'Ilorin South' ? ['KWT-101'] : []),
   });
 
-  assert.equal(result.classification, 'Heated (De-escalated)');
-  assert.equal(result.intent, 'REPORT_ISSUE');
-  assert.equal(result.detected_lga, 'Ilorin South');
-  // Since hasPhoto is false, photo_verification is strictly normalized to "No Photo"
-  assert.equal(result.photo_verification, 'No Photo');
-  assert.equal(result.matched_existing_issue_id, 'KWT-101');
-  assert.equal(result.assigned_agency, 'Ministry of Works & Transport');
+  assert.equal(withoutPhoto.classification, 'Heated (De-escalated)');
+  assert.equal(withoutPhoto.intent, 'REPORT_ISSUE');
+  assert.equal(withoutPhoto.detected_lga, 'Ilorin South');
+  // Since hasPhoto is false, photo_verification is strictly normalized to "No Photo" and photo_reason to null
+  assert.equal(withoutPhoto.photo_verification, 'No Photo');
+  assert.equal(withoutPhoto.photo_reason, null);
+  assert.equal(withoutPhoto.matched_existing_issue_id, 'KWT-101');
+  assert.equal(withoutPhoto.assigned_agency, 'Ministry of Works & Transport');
+
+  const withPhoto = parseAndNormalizeTriageJson(fenced, {
+    fallbackLga: 'Offa',
+    hasPhoto: true,
+    activeReportIdsInLga: () => [],
+  });
+  assert.equal(withPhoto.photo_verification, 'Matched');
+  assert.equal(
+    withPhoto.photo_reason,
+    'Photo shows standing floodwater beside a blocked concrete culvert.'
+  );
 });
 
-test('isValidPhotoDataUrl blocks non-image and unsafe URLs', () => {
+test('isValidPhotoDataUrl and sanitizeReportPhotoUrls enforce safe image URLs and cap at 3 photos', () => {
   assert.equal(isValidPhotoDataUrl('data:image/jpeg;base64,/9j/4AAQ'), true);
   assert.equal(isValidPhotoDataUrl('javascript:alert(1)'), false);
   assert.equal(isValidPhotoDataUrl('data:text/html;base64,PHNjcmlwdD4='), false);
+
+  const sanitized = sanitizeReportPhotoUrls(
+    'data:image/jpeg;base64,AAAA',
+    [
+      'data:image/jpeg;base64,BBBB',
+      'javascript:alert(1)',
+      'data:image/png;base64,CCCC',
+      'data:image/webp;base64,DDDD',
+    ],
+    3
+  );
+  assert.equal(sanitized.length, 3);
+  assert.ok(sanitized.every((u) => isValidPhotoDataUrl(u)));
+});
+
+test('isReportCommunityVerified requires >= 5 confirmations and strictly blocks Photo Mismatch', () => {
+  assert.equal(
+    isReportCommunityVerified({ confirmations: 5, photo_verification: 'Matched' }),
+    true
+  );
+  assert.equal(
+    isReportCommunityVerified({ confirmations: 8, photo_verification: 'No Photo' }),
+    true
+  );
+  assert.equal(
+    isReportCommunityVerified({ confirmations: 4, photo_verification: 'Matched' }),
+    false
+  );
+  assert.equal(
+    isReportCommunityVerified({
+      confirmations: 12,
+      photo_verification: 'Photo Mismatch',
+    }),
+    false
+  );
 });
 
 test('16kHz mono WAV encoder produces valid RIFF/WAVE header and base64 output', () => {
@@ -125,16 +209,59 @@ test('16kHz mono WAV encoder produces valid RIFF/WAVE header and base64 output',
   assert.ok(b64.length > 100);
 });
 
-test('buildEvidenceStampText formats LGA, GPS coordinates, WAT time, and Live Verified tag', () => {
-  const stamp = buildEvidenceStampText(
+test('Nigerian English & Pidgin power terms route to Ministry of Energy while explicit streetlights stay with Works', () => {
+  assert.equal(
+    applyNigerianSemanticAgencyRule(
+      'Ministry of Works & Transport',
+      'REPORT_ISSUE',
+      'We never see light for Tanke since Monday, NEPA don leave us in blackout!',
+      'Power outage in Tanke area since Monday.'
+    ),
+    'Ministry of Energy (Power / IBEDC Liaison)'
+  );
+  assert.equal(
+    applyNigerianSemanticAgencyRule(
+      'Ministry of Works & Transport',
+      'REPORT_ISSUE',
+      'Our IBEDC transformer spark and cut wire for Offa.',
+      'Faulty transformer in Offa.'
+    ),
+    'Ministry of Energy (Power / IBEDC Liaison)'
+  );
+  assert.equal(
+    applyNigerianSemanticAgencyRule(
+      'Ministry of Works & Transport',
+      'REPORT_ISSUE',
+      'Three solar streetlights along Kaiama road are dark.',
+      'Non-functional solar streetlights along Kaiama road.'
+    ),
+    'Ministry of Works & Transport'
+  );
+});
+
+test('buildEvidenceStampLines formats 3-line Timestamp Camera stamp with LGA (Area), GPS, and WAT seconds', () => {
+  const [line1, line2, line3] = buildEvidenceStampLines(
     'Ilorin South',
     8.4799,
     4.6231,
-    new Date('2026-12-18T11:30:00.000Z')
+    new Date('2026-12-18T11:30:45.000Z'),
+    'Tanke Junction'
   );
-  assert.ok(stamp.includes('Ilorin South, Kwara State (8.4799, 4.6231)'));
-  assert.ok(stamp.includes('12:30 WAT'));
-  assert.ok(stamp.includes('Live Verified'));
+  assert.equal(line1, 'KwaraTrack Live Evidence · ✓ Camera Verified');
+  assert.ok(
+    line2.includes('Ilorin South (Tanke Junction), Kwara State · (8.4799, 4.6231)')
+  );
+  assert.ok(line3.includes('12:30:45 WAT'));
+
+  const combined = buildEvidenceStampText(
+    'Ilorin South',
+    8.4799,
+    4.6231,
+    new Date('2026-12-18T11:30:45.000Z'),
+    'Tanke Junction'
+  );
+  assert.ok(combined.includes('KwaraTrack Live Evidence · ✓ Camera Verified'));
+  assert.ok(combined.includes('12:30:45 WAT'));
 });
 
 test('sortAgencyReports ranks higher confirmations + urgency first', () => {
@@ -183,3 +310,78 @@ test('sortAgencyReports ranks higher confirmations + urgency first', () => {
 
   assert.equal(sorted[0].id, 'KWT-B');
 });
+
+test('isValidProjectImageUrl accepts Wikimedia Commons & base64 images while rejecting unsafe URLs', () => {
+  assert.equal(
+    isValidProjectImageUrl(
+      'https://upload.wikimedia.org/wikipedia/commons/1/15/Ningi_built_borehole.jpg'
+    ),
+    true
+  );
+  assert.equal(
+    isValidProjectImageUrl('data:image/jpeg;base64,/9j/4AAQ'),
+    true
+  );
+  assert.equal(isValidProjectImageUrl('https://evil.example.com/x.jpg'), false);
+  assert.equal(isValidProjectImageUrl('javascript:alert(1)'), false);
+});
+
+test('parseAndNormalizeTriageJson and getReportSummaryForLanguage preserve original display_summary and 4-language translations', () => {
+  const payload = JSON.stringify({
+    classification: 'Constructive',
+    intent: 'REPORT_ISSUE',
+    detected_lga: 'Ilorin South',
+    detected_language: 'Pidgin',
+    transcript: 'Water don full Tanke road because gutter block.',
+    formal_summary:
+      'Blocked drainage culvert causing floodwater accumulation along Tanke road.',
+    display_summary:
+      'Water don full Tanke road because gutter block and water no fit pass.',
+    translations: {
+      en: 'Water is flooding Tanke road because the gutter is blocked.',
+      yo: 'Omi ti kun oju ona Tanke nitori gota ti di.',
+      ha: 'Ruwa ya cika hanyar Tanke saboda magudanar ruwa ta toshe.',
+      pcm: 'Water don full Tanke road because gutter block and water no fit pass.',
+    },
+    photo_verification: 'No Photo',
+    photo_reason: null,
+    urgency: 'High',
+    assigned_agency: 'Ministry of Works & Transport',
+    matched_existing_issue_id: null,
+    citizen_reply: 'We don upload your report and route am to the relevant agency.',
+  });
+
+  const parsed = parseAndNormalizeTriageJson(payload, {
+    fallbackLga: 'Ilorin South',
+    hasPhoto: false,
+    activeReportIdsInLga: () => [],
+  });
+
+  assert.equal(
+    parsed.display_summary,
+    'Water don full Tanke road because gutter block and water no fit pass.'
+  );
+  assert.equal(
+    parsed.translations?.yo,
+    'Omi ti kun oju ona Tanke nitori gota ti di.'
+  );
+
+  const mockReport = {
+    formal_summary: parsed.formal_summary,
+    display_summary: parsed.display_summary,
+    translations: parsed.translations,
+  };
+  assert.equal(
+    getReportSummaryForLanguage(mockReport, 'original'),
+    parsed.display_summary
+  );
+  assert.equal(
+    getReportSummaryForLanguage(mockReport, 'en'),
+    'Water is flooding Tanke road because the gutter is blocked.'
+  );
+  assert.equal(
+    getReportSummaryForLanguage(mockReport, 'ha'),
+    'Ruwa ya cika hanyar Tanke saboda magudanar ruwa ta toshe.'
+  );
+});
+

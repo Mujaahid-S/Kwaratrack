@@ -1,3 +1,7 @@
+import {
+  detectNearestKwaraArea,
+  formatLgaWithArea,
+} from '../shared/kwaraData.ts';
 import type { KwaraLga } from '../shared/types.ts';
 
 export function formatWatTimestamp(date: Date = new Date()): string {
@@ -9,6 +13,7 @@ export function formatWatTimestamp(date: Date = new Date()): string {
     year: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
+    second: '2-digit',
     hour12: false,
   });
 
@@ -19,26 +24,49 @@ export function formatWatTimestamp(date: Date = new Date()): string {
   const year = get('year');
   const hour = get('hour');
   const minute = get('minute');
-  return `${day} ${month} ${year} • ${hour}:${minute} WAT`;
+  const second = get('second');
+  return `${day} ${month} ${year} • ${hour}:${minute}:${second} WAT`;
+}
+
+export function buildEvidenceStampLines(
+  lga: KwaraLga,
+  lat: number,
+  lng: number,
+  date: Date = new Date(),
+  landmark?: string | null
+): [string, string, string] {
+  const latStr = lat.toFixed(4);
+  const lngStr = lng.toFixed(4);
+  const watTime = formatWatTimestamp(date);
+  const resolvedArea =
+    landmark && landmark.trim()
+      ? landmark.trim()
+      : detectNearestKwaraArea(lat, lng, lga);
+  const locationText = formatLgaWithArea(lga, resolvedArea);
+
+  return [
+    'KwaraTrack Live Evidence · ✓ Camera Verified',
+    `📍 ${locationText}, Kwara State · (${latStr}, ${lngStr})`,
+    `🕒 ${watTime}`,
+  ];
 }
 
 export function buildEvidenceStampText(
   lga: KwaraLga,
   lat: number,
   lng: number,
-  date: Date = new Date()
+  date: Date = new Date(),
+  landmark?: string | null
 ): string {
-  const latStr = lat.toFixed(4);
-  const lngStr = lng.toFixed(4);
-  const watTime = formatWatTimestamp(date);
-  return `📍 ${lga}, Kwara State (${latStr}, ${lngStr}) | 🕒 ${watTime} • ✓ Live Verified`;
+  return buildEvidenceStampLines(lga, lat, lng, date, landmark).join(' | ');
 }
 
 export function captureStampedFrame(
   video: HTMLVideoElement,
   lga: KwaraLga,
   lat: number,
-  lng: number
+  lng: number,
+  landmark?: string | null
 ): string {
   const srcWidth = video.videoWidth || 1080;
   const srcHeight = video.videoHeight || 810;
@@ -59,25 +87,46 @@ export function captureStampedFrame(
 
   ctx.drawImage(video, 0, 0, width, height);
 
-  const stampText = buildEvidenceStampText(lga, lat, lng);
-  const barHeight = Math.max(48, Math.round(height * 0.1));
+  const [line1, line2, line3] = buildEvidenceStampLines(
+    lga,
+    lat,
+    lng,
+    new Date(),
+    landmark
+  );
 
-  // Permanent dark verification footer bar burned directly into the JPEG
+  const baseFont = Math.max(13, Math.min(20, Math.round(width * 0.02)));
+  const lineGap = Math.round(baseFont * 1.38);
+  const padY = Math.max(12, Math.round(baseFont * 0.85));
+  const barHeight = Math.max(82, padY * 2 + lineGap * 3);
+  const barTop = height - barHeight;
+
+  // Permanent dark Timestamp Camera verification footer burned directly into JPEG
   ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
-  ctx.fillRect(0, height - barHeight, width, barHeight);
+  ctx.fillRect(0, barTop, width, barHeight);
 
-  // Subtle emerald verification top hairline on the burned bar
+  // Crisp emerald top verification rule
   ctx.fillStyle = '#047857';
-  ctx.fillRect(0, height - barHeight, width, 3);
+  ctx.fillRect(0, barTop, width, 3);
 
-  const fontSize = Math.max(13, Math.min(22, Math.round(width * 0.022)));
-  ctx.font = `600 ${fontSize}px "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif`;
-  ctx.fillStyle = '#F8FAFC';
+  const paddingX = Math.max(16, Math.round(width * 0.022));
+  const maxTextWidth = width - paddingX * 2;
   ctx.textBaseline = 'middle';
 
-  const paddingX = Math.max(14, Math.round(width * 0.02));
-  const maxTextWidth = width - paddingX * 2;
-  ctx.fillText(stampText, paddingX, height - barHeight / 2 + 1, maxTextWidth);
+  // Line 1: KwaraTrack Live Evidence · ✓ Camera Verified
+  ctx.font = `700 ${baseFont}px "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif`;
+  ctx.fillStyle = '#6EE7B7';
+  ctx.fillText(line1, paddingX, barTop + padY + lineGap * 0.45, maxTextWidth);
+
+  // Line 2: 📍 [LGA] ([Nearest Area]), Kwara State · ([Lat], [Lng])
+  ctx.font = `600 ${baseFont}px "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif`;
+  ctx.fillStyle = '#F8FAFC';
+  ctx.fillText(line2, paddingX, barTop + padY + lineGap * 1.45, maxTextWidth);
+
+  // Line 3: 🕒 [DD MMM YYYY • HH:MM:SS WAT]
+  ctx.font = `500 ${Math.max(12, baseFont - 1)}px "JetBrains Mono", ui-monospace, SFMono-Regular, monospace`;
+  ctx.fillStyle = '#CBD5E1';
+  ctx.fillText(line3, paddingX, barTop + padY + lineGap * 2.45, maxTextWidth);
 
   return canvas.toDataURL('image/jpeg', 0.78);
 }

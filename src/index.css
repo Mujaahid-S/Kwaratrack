@@ -14,10 +14,22 @@
     background-color: #EDF0F5;
     overflow-x: hidden;
     -webkit-tap-highlight-color: transparent;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
   }
 
   h1, h2, h3, h4, .font-display {
     font-family: var(--font-display);
+  }
+
+  h1, h2, h3, h4 {
+    text-wrap: balance;
+  }
+
+  :where(button, a, input, select, textarea, [role="tab"], [role="option"]):focus-visible {
+    outline: 2px solid #047857;
+    outline-offset: 2px;
   }
 
   .font-mono-data {
@@ -46,8 +58,13 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .mic-pulse-ring {
-    animation: none;
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
 
@@ -57,4 +74,9 @@
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
+}
+
+.kwara-leaflet-pin {
+  background: transparent;
+  border: 0;
 }

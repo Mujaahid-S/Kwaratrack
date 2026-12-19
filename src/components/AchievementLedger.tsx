@@ -3,9 +3,6 @@ import {
   Calendar,
   CheckCircle2,
   ChevronDown,
-  Loader2,
-  Square,
-  Volume2,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import {
@@ -19,16 +16,24 @@ import { isValidPhotoDataUrl } from '../shared/triageUtils.ts';
 import type {
   AchievementEntry,
   AchievementMonth,
+  GuideLanguageCode,
   KwaraLga,
 } from '../shared/types.ts';
 import type { PlaybackPhase } from '../utils/speech.ts';
+import { ListenLanguageButton } from './ListenLanguageButton.tsx';
 
 interface AchievementLedgerProps {
   selectedLga: KwaraLga;
   achievements: AchievementEntry[];
   speakingLedgerKey: string | null;
   ledgerPlaybackPhase: PlaybackPhase;
-  onToggleSpeakLedger: (key: string, text: string) => void;
+  speakingLedgerLang: GuideLanguageCode | null;
+  onSpeakLedgerInLanguage: (
+    key: string,
+    englishText: string,
+    lang: GuideLanguageCode
+  ) => void;
+  onStopSpeakLedger: () => void;
 }
 
 export function AchievementLedger({
@@ -36,7 +41,9 @@ export function AchievementLedger({
   achievements,
   speakingLedgerKey,
   ledgerPlaybackPhase,
-  onToggleSpeakLedger,
+  speakingLedgerLang,
+  onSpeakLedgerInLanguage,
+  onStopSpeakLedger,
 }: AchievementLedgerProps) {
   const [scope, setScope] = useState<'lga' | 'all'>('all');
   const [selectedYear, setSelectedYear] = useState<'All' | number>('All');
@@ -68,14 +75,11 @@ export function AchievementLedger({
   );
 
   const summaryKey = 'ledger-summary';
-  const isSummaryLoading =
-    speakingLedgerKey === summaryKey && ledgerPlaybackPhase === 'loading';
-  const isSummaryPlaying =
-    speakingLedgerKey === summaryKey && ledgerPlaybackPhase === 'playing';
+  const isSummaryTarget = speakingLedgerKey === summaryKey;
 
   const activeScopeSubtitle = useMemo(() => {
     const parts: string[] = [
-      scope === 'all' ? 'Across all 16 Kwara LGAs' : `${selectedLga} LGA`,
+      scope === 'all' ? 'All 16 LGAs' : `${selectedLga} LGA`,
     ];
     if (selectedMonth !== 'All' && selectedYear !== 'All') {
       parts.push(`${selectedMonth} ${selectedYear}`);
@@ -91,14 +95,14 @@ export function AchievementLedger({
 
   return (
     <div className="space-y-5">
-      {/* KPI Summary Banner + Voice Readout */}
+      {/* KPI Summary Banner + 4-Language Voice Readout */}
       <section
         aria-label="Verified deliveries summary"
-        className="bg-white rounded-2xl border border-emerald-200/80 shadow-[0_1px_4px_rgba(15,23,42,0.05)] p-5"
+        className="bg-white rounded-2xl border border-emerald-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)] p-4 sm:p-5"
       >
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center justify-between gap-2.5">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-11 h-11 rounded-xl bg-emerald-50 border border-emerald-100 flex items-center justify-center shrink-0">
+            <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-100 flex items-center justify-center shrink-0">
               <Award
                 className="w-5 h-5 text-[#047857]"
                 strokeWidth={2}
@@ -106,56 +110,34 @@ export function AchievementLedger({
               />
             </div>
             <div className="min-w-0">
-              <p className="font-display font-bold text-lg text-slate-900 leading-tight tabular-nums">
+              <p className="font-display font-bold text-[15px] sm:text-base text-slate-900 leading-snug tabular-nums whitespace-nowrap">
                 {filtered.length}{' '}
                 {filtered.length === 1
                   ? 'Verified Delivery'
                   : 'Verified Deliveries'}
               </p>
-              <p className="text-xs text-slate-500 mt-0.5 truncate">
+              <p className="text-xs text-slate-500 mt-0.5 whitespace-nowrap">
                 {activeScopeSubtitle}
               </p>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() =>
-              onToggleSpeakLedger(
+          <ListenLanguageButton
+            variant="compact"
+            align="right"
+            playbackPhase={isSummaryTarget ? ledgerPlaybackPhase : 'idle'}
+            activeLanguage={isSummaryTarget ? speakingLedgerLang : null}
+            ariaLabel="Listen to verified deliveries summary"
+            stopAriaLabel="Stop achievements summary audio"
+            onSelectLanguage={(lang) =>
+              onSpeakLedgerInLanguage(
                 summaryKey,
-                buildLedgerSummarySpeech(filtered, filters)
+                buildLedgerSummarySpeech(filtered, filters),
+                lang
               )
             }
-            aria-label={
-              isSummaryLoading
-                ? 'Loading achievements summary audio'
-                : isSummaryPlaying
-                ? 'Stop achievements summary audio'
-                : 'Listen to verified deliveries summary'
-            }
-            className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer ${
-              isSummaryPlaying
-                ? 'bg-[#047857] border-[#047857] text-white'
-                : 'bg-emerald-50 border-emerald-200/80 text-[#047857] hover:bg-emerald-100/80'
-            }`}
-          >
-            {isSummaryLoading ? (
-              <>
-                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                <span>Loading</span>
-              </>
-            ) : isSummaryPlaying ? (
-              <>
-                <Square className="w-3 h-3 fill-white" aria-hidden="true" />
-                <span>Stop</span>
-              </>
-            ) : (
-              <>
-                <Volume2 className="w-4 h-4" aria-hidden="true" />
-                <span>Listen</span>
-              </>
-            )}
-          </button>
+            onStop={onStopSpeakLedger}
+          />
         </div>
       </section>
 
@@ -170,7 +152,7 @@ export function AchievementLedger({
           role="tab"
           aria-selected={selectedYear === 'All'}
           onClick={() => setSelectedYear('All')}
-          className={`min-h-[42px] px-3.5 rounded-xl border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+          className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors duration-150 ease-out cursor-pointer ${
             selectedYear === 'All'
               ? 'bg-slate-900 border-slate-900 text-white'
               : 'bg-white border-slate-200/80 text-slate-600 hover:text-slate-900'
@@ -188,7 +170,7 @@ export function AchievementLedger({
               role="tab"
               aria-selected={isActive}
               onClick={() => setSelectedYear(year)}
-              className={`min-h-[42px] px-3.5 rounded-xl border text-xs font-semibold tabular-nums whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+              className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-semibold tabular-nums whitespace-nowrap shrink-0 transition-colors duration-150 ease-out cursor-pointer ${
                 isActive
                   ? 'bg-slate-900 border-slate-900 text-white'
                   : 'bg-white border-slate-200/80 text-slate-600 hover:text-slate-900'
@@ -241,7 +223,7 @@ export function AchievementLedger({
             role="tab"
             aria-selected={scope === 'lga'}
             onClick={() => setScope('lga')}
-            className={`min-h-[38px] px-3 rounded-[10px] text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
+            className={`min-h-[40px] px-3 rounded-[10px] text-xs font-semibold whitespace-nowrap transition-colors duration-150 ease-out cursor-pointer ${
               scope === 'lga'
                 ? 'bg-white text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.08)]'
                 : 'text-slate-500 hover:text-slate-900'
@@ -254,7 +236,7 @@ export function AchievementLedger({
             role="tab"
             aria-selected={scope === 'all'}
             onClick={() => setScope('all')}
-            className={`min-h-[38px] px-3 rounded-[10px] text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
+            className={`min-h-[40px] px-3 rounded-[10px] text-xs font-semibold whitespace-nowrap transition-colors duration-150 ease-out cursor-pointer ${
               scope === 'all'
                 ? 'bg-white text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.08)]'
                 : 'text-slate-500 hover:text-slate-900'
@@ -267,7 +249,7 @@ export function AchievementLedger({
 
       {/* Timeline Cards */}
       {filtered.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_4px_rgba(15,23,42,0.05)] p-6 text-center space-y-3">
+        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)] p-6 text-center space-y-3">
           <p className="text-sm font-semibold text-slate-900">
             No verified deliveries match this filter
           </p>
@@ -294,10 +276,7 @@ export function AchievementLedger({
         >
           {filtered.map((item) => {
             const cardKey = `ledger-${item.id}`;
-            const isLoading =
-              speakingLedgerKey === cardKey && ledgerPlaybackPhase === 'loading';
-            const isPlaying =
-              speakingLedgerKey === cardKey && ledgerPlaybackPhase === 'playing';
+            const isCardTarget = speakingLedgerKey === cardKey;
             const validPhotoUrl =
               item.photo_data_url && isValidPhotoDataUrl(item.photo_data_url)
                 ? item.photo_data_url
@@ -306,7 +285,7 @@ export function AchievementLedger({
             return (
               <article
                 key={item.id}
-                className="relative bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_4px_rgba(15,23,42,0.05)] p-5 space-y-3.5"
+                className="relative bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)] p-5 space-y-3.5"
               >
                 {/* Timeline node marker */}
                 <span
@@ -350,17 +329,21 @@ export function AchievementLedger({
                   </p>
                 </div>
 
-                {/* Stamped Photo Proof (when resolved from a citizen report with photo) */}
+                {/* Stamped Photo Proof */}
                 {validPhotoUrl && (
                   <img
                     src={validPhotoUrl}
                     alt={`Verified field photo for ${item.title}`}
                     referrerPolicy="no-referrer"
-                    className="w-full h-36 object-cover rounded-xl border border-slate-200/80"
+                    loading="lazy"
+                    onError={(e) => {
+                      e.currentTarget.style.display = 'none';
+                    }}
+                    className="w-full h-36 object-cover rounded-xl border border-slate-200/80 bg-slate-100"
                   />
                 )}
 
-                {/* Bottom row: Citizen verifications + Listen button */}
+                {/* Bottom row: Citizen verifications + 4-Language Listen button */}
                 <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-3">
                   <p className="text-xs font-semibold text-slate-700 flex items-center gap-1.5 tabular-nums min-w-0">
                     <CheckCircle2
@@ -373,42 +356,22 @@ export function AchievementLedger({
                     </span>
                   </p>
 
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onToggleSpeakLedger(
+                  <ListenLanguageButton
+                    variant="compact"
+                    align="right"
+                    playbackPhase={isCardTarget ? ledgerPlaybackPhase : 'idle'}
+                    activeLanguage={isCardTarget ? speakingLedgerLang : null}
+                    ariaLabel={`Listen to ${item.title}`}
+                    stopAriaLabel={`Stop audio for ${item.title}`}
+                    onSelectLanguage={(lang) =>
+                      onSpeakLedgerInLanguage(
                         cardKey,
-                        buildAchievementCardSpeech(item)
+                        buildAchievementCardSpeech(item),
+                        lang
                       )
                     }
-                    aria-label={
-                      isLoading
-                        ? `Loading audio for ${item.title}`
-                        : isPlaying
-                        ? `Stop audio for ${item.title}`
-                        : `Listen to ${item.title}`
-                    }
-                    className={`min-h-[40px] px-3 rounded-xl border text-xs font-semibold flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer ${
-                      isPlaying
-                        ? 'bg-[#047857] border-[#047857] text-white'
-                        : 'bg-slate-50 border-slate-200/90 text-slate-700 hover:bg-emerald-50 hover:border-emerald-200 hover:text-[#047857]'
-                    }`}
-                  >
-                    {isLoading ? (
-                      <Loader2
-                        className="w-3.5 h-3.5 animate-spin text-[#047857]"
-                        aria-hidden="true"
-                      />
-                    ) : isPlaying ? (
-                      <Square className="w-3 h-3 fill-white" aria-hidden="true" />
-                    ) : (
-                      <Volume2
-                        className="w-3.5 h-3.5 text-[#047857]"
-                        aria-hidden="true"
-                      />
-                    )}
-                    <span>{isPlaying ? 'Stop' : 'Listen'}</span>
-                  </button>
+                    onStop={onStopSpeakLedger}
+                  />
                 </div>
               </article>
             );

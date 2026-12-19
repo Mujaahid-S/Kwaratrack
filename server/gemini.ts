@@ -6,6 +6,7 @@ import {
 } from '../src/shared/triageUtils.ts';
 import type {
   CivicReport,
+  GuideLanguageCode,
   KwaraLga,
   PhotoVerificationStatus,
   TriageResult,
@@ -240,11 +241,29 @@ async function generateJsonText(
   }
 }
 
+function isRateLimitError(err: unknown): boolean {
+  const statusFromErr =
+    typeof err === 'object' &&
+    err !== null &&
+    'status' in err &&
+    typeof (err as { status?: unknown }).status === 'number'
+      ? (err as { status: number }).status
+      : undefined;
+  const message = (err instanceof Error ? err.message : String(err)).toLowerCase();
+  return (
+    statusFromErr === 429 ||
+    message.includes('429') ||
+    message.includes('resource_exhausted') ||
+    message.includes('quota') ||
+    message.includes('rate limit')
+  );
+}
+
 export async function synthesizeCitizenSpeech(
   text: string,
   modelOverride?: string,
-  hasRetriedTransient = false
-): Promise<{ audioBase64: string; mimeType: string }> {
+  hasRetriedFallback = false
+): Promise<{ audioBase64: string; mimeType: string; model: string }> {
   const audioAi = getAudioGeminiClient();
   const modelToUse = modelOverride || activeTtsModel;
 
@@ -271,13 +290,17 @@ export async function synthesizeCitizenSpeech(
     return {
       audioBase64: audio.data,
       mimeType: audio.mime_type || 'audio/wav',
+      model: modelToUse,
     };
   } catch (err) {
     if (modelToUse !== FALLBACK_TTS_MODEL && isModelUnavailable404(err)) {
       activeTtsModel = FALLBACK_TTS_MODEL;
-      return synthesizeCitizenSpeech(text, FALLBACK_TTS_MODEL, hasRetriedTransient);
+      return synthesizeCitizenSpeech(text, FALLBACK_TTS_MODEL, hasRetriedFallback);
     }
-    if (!hasRetriedTransient && isTransientServerError(err)) {
+    if (
+      !hasRetriedFallback &&
+      (isTransientServerError(err) || isRateLimitError(err))
+    ) {
       const altModel =
         modelToUse === PRIMARY_TTS_MODEL ? FALLBACK_TTS_MODEL : PRIMARY_TTS_MODEL;
       return synthesizeCitizenSpeech(text, altModel, true);
@@ -290,7 +313,9 @@ export async function analyzeCitizenSubmission(params: {
   text?: string;
   audioBase64Wav?: string;
   photoDataUrl?: string | null;
+  photoDataUrls?: string[];
   detectedLga: KwaraLga;
+  landmark?: string | null;
   linkedProjectTitle?: string | null;
   activeReports: CivicReport[];
 }): Promise<TriageResult> {
@@ -304,42 +329,73 @@ export async function analyzeCitizenSubmission(params: {
   const systemPrompt = `You are KwaraTrack AI, the civic triage and de-escalation engine for Kwara State, Nigeria.
 Expect heavy Nigerian code-switching across English, Nigerian Pidgin, Yoruba, and Hausa (often mixed in one sentence).
 
-You MUST return ONLY a valid JSON object with these EXACT 11 keys:
+CRITICAL NIGERIAN ENGLISH & PIDGIN CIVIC VOCABULARY RULES:
+- "light", "no light", "NEPA", "PHCN", "IBEDC", "transformer", "blackout", "wire" ALWAYS mean electricity / power supply -> ALWAYS assign to "Ministry of Energy (Power / IBEDC Liaison)" (NEVER treat "light" as road or street lighting unless the citizen explicitly says "streetlight" or "solar streetlight").
+- "gutter", "culvert", "gallop", "pothole", "coal tar" -> Roads & Drainage -> "Ministry of Works & Transport".
+- "dirt", "refuse", "dustbin", "pure water nylon" -> Waste & Sanitation -> "KWEPA (Environment)".
+- "go-slow", "hold-up", "okada", "maruwa" -> Traffic -> "KWARTMA (Traffic)".
+- "water board", "borehole", "tap", "pipe" -> Water Supply -> "Kwara Water Corporation / RUWASA".
+
+You MUST return ONLY a valid JSON object with these EXACT 14 keys:
 1. "classification": "Constructive" | "Heated (De-escalated)" | "Unconstructive"
    - "Constructive": calm/polite civic issue report or civic question.
-   - "Heated (De-escalated)": angry, frustrated, or contains insults/profanity ("useless contractor", "foolish people", etc.) BUT describes a real local civic issue or actionable problem. Strip ALL insults in formal_summary.
+   - "Heated (De-escalated)": angry, frustrated, or contains insults/profanity ("useless contractor", "foolish people", etc.) BUT describes a real local civic issue or actionable problem. Strip ALL insults in formal_summary, display_summary, and translations.
    - "Unconstructive": pure abuse, personal insults, spam, or trolling with NO actionable civic issue or civic question (e.g. "All of una na nonsense, thief everybody!").
 2. "intent": "REPORT_ISSUE" | "CIVIC_QUESTION" | "UNCONSTRUCTIVE"
-   - "REPORT_ISSUE": actionable local infrastructure, utilities, traffic, waste, school, health, or project issue.
+   - "REPORT_ISSUE": actionable local infrastructure, electricity/power, utilities, traffic, waste, school, health, or project issue.
    - "CIVIC_QUESTION": question about permits, taxes, public services, registrations, or government procedures (e.g. tailoring shop permit -> KW-IRS / local permit guidance).
    - "UNCONSTRUCTIVE": pure abuse/trolling with no actionable issue or question.
 3. "detected_lga": EXACT name from Kwara's 16 LGAs: ${KWARA_LGAS.join(', ')}.
-   - Override the device GPS LGA (${params.detectedLga}) if the citizen's speech/text names a Kwara town or LGA: Tanke/Oke Odo -> "Ilorin South", Lafiagi -> "Edu", Offa/Owode Market -> "Offa", Malete/Shao -> "Moro", Omu-Aran -> "Irepodun", Taiwo/Unity -> "Ilorin West". Otherwise use "${params.detectedLga}".
+   - Override the device/pinned LGA (${params.detectedLga}) if the citizen's speech/text names a Kwara town or LGA: Tanke/Oke Odo -> "Ilorin South", Lafiagi -> "Edu", Offa/Owode Market -> "Offa", Malete/Shao -> "Moro", Omu-Aran -> "Irepodun", Taiwo/Unity/Asa Dam -> "Ilorin West". Otherwise use "${params.detectedLga}".
 4. "detected_language": Concise label, e.g. "Pidgin / Yoruba Mix", "Yoruba", "English", "Hausa", "Pidgin".
 5. "transcript": Accurate transcription of the citizen's spoken audio or exact text submitted.
-6. "formal_summary": Calm, professional 1-2 sentence official English summary suitable for a government agency dashboard with ALL insults and anger stripped.
-7. "photo_verification": "Matched" | "Photo Mismatch" | "No Photo"
-   - If NO photo is provided, return "No Photo".
-   - If a photo IS provided, verify whether it plausibly depicts the civic issue/location described. Flag unrelated selfies, memes, blank/dark frames, or random unrelated indoor objects as "Photo Mismatch".
-8. "urgency": "Low" | "Medium" | "High" (flooding, burst pipes, collapsed roads, safety hazards = "High").
-9. "assigned_agency": EXACT match from these 9 Kwara MDAs:
+6. "formal_summary": Calm, professional 1-2 sentence official English summary suitable for a government agency dashboard with ALL insults and anger stripped. Include any pinned landmark if helpful.
+7. "display_summary": Clean, everyday, easy-to-understand 1-2 sentence summary in the CITIZEN'S ORIGINAL SPOKEN/WRITTEN LANGUAGE (with any insults/profanity calmly removed) so everyday residents can read it naturally.
+8. "translations": Object with EXACTLY 4 simple, everyday plain-language keys:
+   {
+     "en": "Very simple everyday plain English (short words, easy for non-technical readers to understand).",
+     "yo": "Natural everyday Yorùbá translation of the report summary.",
+     "ha": "Natural everyday Hausa translation of the report summary.",
+     "pcm": "Natural everyday Nigerian Pidgin translation of the report summary."
+   }
+9. "photo_verification": "Matched" | "Photo Mismatch" | "No Photo"
+   - If NO photos are provided, return "No Photo".
+   - If 1 to 3 photos ARE provided, inspect ALL attached photos carefully against the described civic issue/location. Flag unrelated selfies, memes, blank/dark frames, computer screens, or unrelated indoor objects as "Photo Mismatch" if ANY attached photo does not match the reported civic issue.
+10. "photo_reason": 1 concise sentence explaining visually why the attached photo(s) match or mismatch the reported issue (or null if no photos were provided).
+11. "urgency": "Low" | "Medium" | "High" (flooding, burst pipes, collapsed roads, transformer faults/sparks, live wires, safety hazards = "High").
+12. "assigned_agency": EXACT match from these 10 Kwara MDAs:
    ${KWARA_MDAS.join(' | ')}
-10. "matched_existing_issue_id": Check the active issues list below. If intent is "REPORT_ISSUE" AND the citizen is reporting the SAME issue in the SAME LGA as an existing active issue, return that exact issue ID (e.g. "KWT-101") so their report boosts its priority instead of duplicating it. Otherwise return null.
-11. "citizen_reply": Warm, respectful, empathetic 2-sentence reply matching the citizen's spoken language/style (e.g. warm Pidgin/Yoruba mix if they spoke Pidgin/Yoruba, warm Yoruba if Yoruba, warm English if English). For CIVIC_QUESTION, directly answer their question helpfully in 2 sentences. For UNCONSTRUCTIVE, gently invite them to share a specific location or civic issue so KwaraTrack can help.
+13. "matched_existing_issue_id": Check the active issues list below. If intent is "REPORT_ISSUE" AND the citizen is reporting the SAME issue in the SAME LGA as an existing active issue, return that exact issue ID (e.g. "KWT-101") so their report boosts its priority instead of duplicating it. Otherwise return null.
+14. "citizen_reply": Warm, respectful, empathetic 2-sentence reply matching the citizen's spoken language/style (e.g. warm Pidgin/Yoruba mix if they spoke Pidgin/Yoruba, warm Yoruba if Yoruba, warm English if English).
+   - GENERAL AGENCY & HONEST STATUS RULE FOR REPORT_ISSUE: NEVER name a specific ministry, MDA, or utility (do NOT mention Ministry of Energy, IBEDC, KWEPA, Ministry of Works, KWARTMA, etc.) in citizen_reply, and NEVER claim engineers or crews have already been dispatched. Instead, warmly tell the citizen their report has been uploaded to the KwaraTrack public log and routed to the relevant agency for review.
+   - For CIVIC_QUESTION, directly answer their question helpfully in 2 sentences.
+   - For UNCONSTRUCTIVE, gently invite them to share a specific location or civic issue so KwaraTrack can help.
 
 Current Active Issues in Kwara State:
 ${existingIssuesContext || '(None)'}
 
 Return strict raw JSON only.`;
 
+  const allPhotos: string[] = [];
+  if (Array.isArray(params.photoDataUrls)) {
+    for (const p of params.photoDataUrls) {
+      if (p && !allPhotos.includes(p)) allPhotos.push(p);
+    }
+  }
+  if (params.photoDataUrl && !allPhotos.includes(params.photoDataUrl)) {
+    allPhotos.unshift(params.photoDataUrl);
+  }
+  const photosToInspect = allPhotos.slice(0, 3);
+
   const textContextLines = [
-    `Device GPS LGA: ${params.detectedLga}`,
+    `Pinned / Device LGA: ${params.detectedLga}`,
+    params.landmark ? `Pinned Landmark / Area: ${params.landmark}` : null,
     params.linkedProjectTitle
       ? `Linked Kwara Public Project: ${params.linkedProjectTitle}`
       : null,
-    params.photoDataUrl
-      ? 'A live camera evidence photo is attached. Inspect it carefully for photo_verification.'
-      : 'No photo attached (set photo_verification to "No Photo").',
+    photosToInspect.length > 0
+      ? `${photosToInspect.length} live camera evidence photo(s) attached. Inspect ALL attached photos carefully for photo_verification and provide a 1-sentence photo_reason.`
+      : 'No photo attached (set photo_verification to "No Photo" and photo_reason to null).',
     params.text && params.text.trim()
       ? `Citizen message text: "${params.text.trim()}"`
       : 'Transcribe and analyze the attached citizen voice audio.',
@@ -356,8 +412,8 @@ Return strict raw JSON only.`;
     });
   }
 
-  if (params.photoDataUrl) {
-    const photoInline = extractPhotoInlineData(params.photoDataUrl);
+  for (const photoUrl of photosToInspect) {
+    const photoInline = extractPhotoInlineData(photoUrl);
     parts.push({
       inlineData: {
         data: photoInline.data,
@@ -371,7 +427,7 @@ Return strict raw JSON only.`;
   try {
     return parseAndNormalizeTriageJson(rawContent, {
       fallbackLga: params.detectedLga,
-      hasPhoto: Boolean(params.photoDataUrl),
+      hasPhoto: photosToInspect.length > 0,
       inputText: params.text,
       activeReportIdsInLga: (lga) =>
         params.activeReports
@@ -385,31 +441,39 @@ Return strict raw JSON only.`;
 
 export async function verifyReportPhoto(params: {
   report: CivicReport;
-  photoDataUrl: string;
-}): Promise<{ photo_verification: PhotoVerificationStatus; reason: string }> {
+  photoDataUrls: string[];
+}): Promise<{
+  photo_verification: PhotoVerificationStatus;
+  photo_reason: string;
+  reason: string;
+}> {
   const systemPrompt = `You are KwaraTrack Evidence Verifier.
-Inspect the attached live-captured, GPS-stamped JPEG photo against the reported Kwara State civic issue.
-Flag unrelated selfies, memes, computer screens, or unrelated indoor objects as "Photo Mismatch".
-If the photo plausibly shows the reported infrastructure, road, drainage, water, waste, traffic, health, or school context, return "Matched".
+Inspect ALL attached live-captured, GPS-stamped JPEG photo(s) against the reported Kwara State civic issue.
+Flag unrelated selfies, memes, computer screens, dark/blank frames, or unrelated indoor objects as "Photo Mismatch" if ANY attached photo fails to depict the reported civic issue.
+If the photo(s) plausibly show the reported infrastructure, power/transformer, road, drainage, water, waste, traffic, health, or school context, return "Matched".
 
 Return strict JSON ONLY with 2 keys:
 {
   "photo_verification": "Matched" | "Photo Mismatch",
-  "reason": "1 concise sentence explaining why."
+  "photo_reason": "1 concise sentence visually explaining why the attached photo(s) match or mismatch the report."
 }`;
 
-  const photoInline = extractPhotoInlineData(params.photoDataUrl);
+  const photos = params.photoDataUrls.slice(0, 3);
   const parts: Part[] = [
     {
-      text: `Report ID: ${params.report.id}\nLGA: ${params.report.lga}\nAgency: ${params.report.agency}\nIssue Summary: ${params.report.formal_summary}`,
+      text: `Report ID: ${params.report.id}\nLGA: ${params.report.lga}\nAgency: ${params.report.agency}\nIssue Summary: ${params.report.formal_summary}\nAttached Photos Count: ${photos.length}`,
     },
-    {
+  ];
+
+  for (const photoUrl of photos) {
+    const photoInline = extractPhotoInlineData(photoUrl);
+    parts.push({
       inlineData: {
         data: photoInline.data,
         mimeType: photoInline.mimeType,
       },
-    },
-  ];
+    });
+  }
 
   const rawContent = await generateJsonText(systemPrompt, parts, true);
 
@@ -419,14 +483,71 @@ Return strict JSON ONLY with 2 keys:
       parsed.photo_verification === 'Photo Mismatch'
         ? 'Photo Mismatch'
         : 'Matched';
-    const reason =
-      typeof parsed.reason === 'string' && parsed.reason.trim()
+    const rawReason =
+      typeof parsed.photo_reason === 'string' && parsed.photo_reason.trim()
+        ? parsed.photo_reason.trim()
+        : typeof parsed.reason === 'string' && parsed.reason.trim()
         ? parsed.reason.trim()
         : status === 'Matched'
         ? 'Live evidence photo matches the reported civic issue.'
         : 'Photo does not appear to match the reported civic issue.';
-    return { photo_verification: status, reason };
+    return {
+      photo_verification: status,
+      photo_reason: rawReason,
+      reason: rawReason,
+    };
   } catch {
     throw new GeminiTriageError('Could not parse photo verification JSON.', 502, true);
+  }
+}
+
+const translationCache = new Map<string, string>();
+const MAX_TRANSLATION_CACHE = 200;
+
+const TARGET_LANGUAGE_INSTRUCTIONS: Record<GuideLanguageCode, string> = {
+  en: 'very simple, everyday plain English (short common words, clear for all residents)',
+  yo: 'natural, everyday Yorùbá (clear and respectful, with proper diacritics)',
+  ha: 'natural, everyday Hausa (clear and easy to understand)',
+  pcm: 'natural, everyday Nigerian Pidgin (warm and easy to understand)',
+};
+
+export async function translatePlainLanguage(
+  text: string,
+  targetLang: GuideLanguageCode
+): Promise<{ translatedText: string; cached: boolean }> {
+  const cleaned = text.trim().slice(0, 700);
+  const cacheKey = `${targetLang}::${cleaned}`;
+  const cached = translationCache.get(cacheKey);
+  if (cached) {
+    return { translatedText: cached, cached: true };
+  }
+
+  const systemPrompt = `You are KwaraTrack Plain-Language Translator for Kwara State, Nigeria.
+Translate or simplify the given civic text into ${TARGET_LANGUAGE_INSTRUCTIONS[targetLang]}.
+Keep place names (like Tanke, Lafiagi, Offa, Taiwo, Ilorin) and ticket IDs intact.
+Keep it concise (1-3 clear sentences). Never add extra ministries or fabricated claims.
+Return strict JSON ONLY:
+{ "translated_text": "..." }`;
+
+  const raw = await generateJsonText(
+    systemPrompt,
+    [{ text: `Text to translate:\n"${cleaned}"` }],
+    true
+  );
+
+  try {
+    const parsed = safeParseJsonObject(raw);
+    const translated =
+      typeof parsed.translated_text === 'string' && parsed.translated_text.trim()
+        ? parsed.translated_text.trim().slice(0, 700)
+        : cleaned;
+    if (translationCache.size >= MAX_TRANSLATION_CACHE) {
+      const oldest = translationCache.keys().next().value;
+      if (oldest) translationCache.delete(oldest);
+    }
+    translationCache.set(cacheKey, translated);
+    return { translatedText: translated, cached: false };
+  } catch {
+    return { translatedText: cleaned, cached: false };
   }
 }

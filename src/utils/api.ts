@@ -3,7 +3,10 @@ import type {
   AnalyzeResponsePayload,
   AppStatePayload,
   CivicReport,
+  CreateProjectPayload,
+  KwaraProject,
   ReportStatus,
+  UpdateProjectPayload,
   VerifyPhotoResponsePayload,
 } from '../shared/types.ts';
 
@@ -62,13 +65,18 @@ export async function analyzeSubmission(
 
 export async function verifyPhotoProof(
   reportId: string,
-  photoDataUrl: string
+  photoDataUrl: string,
+  options?: { replace?: boolean }
 ): Promise<VerifyPhotoResponsePayload> {
   try {
     const res = await fetch('/api/verify-photo', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ reportId, photoDataUrl }),
+      body: JSON.stringify({
+        reportId,
+        photoDataUrl,
+        ...(options?.replace ? { replace: true } : {}),
+      }),
     });
     return await parseResponse<VerifyPhotoResponsePayload>(res);
   } catch (err) {
@@ -110,18 +118,177 @@ export async function updateAgencyReport(
   return parseResponse<{ report: CivicReport; state: AppStatePayload }>(res);
 }
 
+export async function deleteCitizenReport(
+  reportId: string,
+  deviceId: string
+): Promise<{ deleted: boolean; state: AppStatePayload }> {
+  const res = await fetch(`/api/reports/${encodeURIComponent(reportId)}`, {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ deviceId }),
+  });
+  return parseResponse<{ deleted: boolean; state: AppStatePayload }>(res);
+}
+
+export async function deleteAgencyReport(
+  reportId: string
+): Promise<{ deleted: boolean; state: AppStatePayload }> {
+  const res = await fetch(`/api/reports/${encodeURIComponent(reportId)}`, {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ isAgency: true }),
+  });
+  return parseResponse<{ deleted: boolean; state: AppStatePayload }>(res);
+}
+
+export async function deleteFlaggedLog(
+  flaggedId: string
+): Promise<{ deleted: boolean; state: AppStatePayload }> {
+  const res = await fetch(`/api/flagged/${encodeURIComponent(flaggedId)}`, {
+    method: 'DELETE',
+  });
+  return parseResponse<{ deleted: boolean; state: AppStatePayload }>(res);
+}
+
+export async function createAgencyProject(
+  payload: CreateProjectPayload
+): Promise<{ project: KwaraProject; state: AppStatePayload }> {
+  const res = await fetch('/api/projects', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return parseResponse<{ project: KwaraProject; state: AppStatePayload }>(res);
+}
+
+export async function updateAgencyProject(
+  projectId: string,
+  patch: UpdateProjectPayload
+): Promise<{ project: KwaraProject; state: AppStatePayload }> {
+  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  });
+  return parseResponse<{ project: KwaraProject; state: AppStatePayload }>(res);
+}
+
+export async function deleteAgencyProject(
+  projectId: string
+): Promise<{ deleted: boolean; state: AppStatePayload }> {
+  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}`, {
+    method: 'DELETE',
+  });
+  return parseResponse<{ deleted: boolean; state: AppStatePayload }>(res);
+}
+
+export async function toggleProjectProgressConfirm(
+  projectId: string,
+  action: 'add' | 'remove',
+  deviceId: string
+): Promise<{
+  project: KwaraProject;
+  already_confirmed: boolean;
+  state: AppStatePayload;
+}> {
+  const res = await fetch(
+    `/api/projects/${encodeURIComponent(projectId)}/confirm`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, deviceId }),
+    }
+  );
+  return parseResponse<{
+    project: KwaraProject;
+    already_confirmed: boolean;
+    state: AppStatePayload;
+  }>(res);
+}
+
+export async function editCitizenReport(
+  reportId: string,
+  formalSummary: string,
+  deviceId: string
+): Promise<{ report: CivicReport; state: AppStatePayload }> {
+  const res = await fetch(`/api/reports/${encodeURIComponent(reportId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ formal_summary: formalSummary, deviceId }),
+  });
+  return parseResponse<{ report: CivicReport; state: AppStatePayload }>(res);
+}
+
 export async function resetDemoState(): Promise<AppStatePayload> {
   const res = await fetch('/api/reset', { method: 'POST' });
   return parseResponse<AppStatePayload>(res);
 }
 
 export async function requestTtsAudio(
-  text: string
-): Promise<{ audioBase64: string; mimeType: string }> {
+  text: string,
+  languageHint?: string | null
+): Promise<{
+  audioBase64: string;
+  mimeType: string;
+  provider?: string;
+  cached?: boolean;
+}> {
   const res = await fetch('/api/tts', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text }),
+    body: JSON.stringify({
+      text,
+      ...(languageHint ? { languageHint } : {}),
+    }),
   });
-  return parseResponse<{ audioBase64: string; mimeType: string }>(res);
+  return parseResponse<{
+    audioBase64: string;
+    mimeType: string;
+    provider?: string;
+    cached?: boolean;
+  }>(res);
+}
+
+/**
+ * Silent fire-and-forget 9jaLingo wake-up ping (throttled server-side to once every 3 minutes).
+ */
+export function triggerTtsWarmup(): void {
+  void fetch('/api/tts/warmup', {
+    method: 'POST',
+    keepalive: true,
+  }).catch(() => {
+    // Strictly silent background warmup
+  });
+}
+
+const clientTranslationCache = new Map<string, string>();
+
+export async function requestPlainTranslation(
+  text: string,
+  targetLang: 'en' | 'yo' | 'ha' | 'pcm',
+  reportId?: string | null
+): Promise<string> {
+  const cleaned = text.trim();
+  if (!cleaned) return '';
+  const cacheKey = `${targetLang}::${reportId || ''}::${cleaned}`;
+  const cached = clientTranslationCache.get(cacheKey);
+  if (cached) return cached;
+
+  const res = await fetch('/api/translate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      text: cleaned,
+      targetLang,
+      ...(reportId ? { reportId } : {}),
+    }),
+  });
+  const data = await parseResponse<{
+    translatedText: string;
+    targetLang: 'en' | 'yo' | 'ha' | 'pcm';
+    cached?: boolean;
+  }>(res);
+  const translated = data.translatedText?.trim() || cleaned;
+  clientTranslationCache.set(cacheKey, translated);
+  return translated;
 }

@@ -7,9 +7,16 @@ import { ArrowUpRight, Building2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AgencyView } from './components/AgencyView.tsx';
 import { BottomNav, type CitizenTab } from './components/BottomNav.tsx';
-import { LgaModal } from './components/LgaModal.tsx';
+import { DemoToolsModal } from './components/DemoToolsModal.tsx';
+import {
+  LgaModal,
+  type PinnedLocationSelection,
+} from './components/LgaModal.tsx';
 import { LiveCameraModal } from './components/LiveCameraModal.tsx';
-import { LocationStrip } from './components/LocationStrip.tsx';
+import {
+  LocationStrip,
+  type LocationSource,
+} from './components/LocationStrip.tsx';
 import { MyReportsTab } from './components/MyReportsTab.tsx';
 import { ProjectsTab } from './components/ProjectsTab.tsx';
 import { SpeakTab } from './components/SpeakTab.tsx';
@@ -22,44 +29,67 @@ import {
   SEED_PROJECTS,
   detectNearestKwaraLga,
 } from './shared/kwaraData.ts';
+import { getReportSummaryForLanguage } from './shared/triageUtils.ts';
+import {
+  buildMyReportCardSpeech,
+  buildPulseCardSpeech,
+  buildResultCardSpeech,
+  detectVoiceLanguageHint,
+} from './shared/ttsUtils.ts';
 import type {
   AnalyzeRequestPayload,
   AnalyzeResponsePayload,
   AppStatePayload,
   CivicReport,
+  CreateProjectPayload,
+  GuideLanguageCode,
   KwaraLga,
   KwaraProject,
   ReportStatus,
+  UpdateProjectPayload,
 } from './shared/types.ts';
 import {
   analyzeSubmission,
+  createAgencyProject,
+  deleteAgencyProject,
+  deleteAgencyReport,
+  deleteCitizenReport,
+  deleteFlaggedLog,
+  editCitizenReport,
   fetchAppState,
+  requestPlainTranslation,
   resetDemoState,
+  toggleProjectProgressConfirm,
   toggleReportConfirmation,
+  triggerTtsWarmup,
+  updateAgencyProject,
   updateAgencyReport,
   verifyPhotoProof,
 } from './utils/api.ts';
+import { useMobileKeyboardOpen } from './utils/mobileKeyboard.ts';
 import {
   type PlaybackPhase,
+  playPreloadedGuideAudio,
   speakNaturalVoice,
   stopSpeaking,
 } from './utils/speech.ts';
 import {
   addMyReportId,
   clearConfirmedIds,
+  clearConfirmedProjectIds,
   clearMyReportIds,
   getOrCreateDeviceId,
   loadCachedState,
   loadConfirmedIds,
+  loadConfirmedProjectIds,
   loadMyReportIds,
   loadSavedLga,
+  removeMyReportId,
   saveCachedState,
   saveConfirmedIds,
+  saveConfirmedProjectIds,
   saveManualLga,
 } from './utils/storage.ts';
-
-const CITIZEN_GUIDE_SPEECH =
-  'Welcome to KwaraTrack. Tap the green Speak button and talk in English, Pidgin, Yoruba, or Hausa to report a local road, water, drainage, or school issue. You can also attach a live camera photo, check verified deliveries under Impact, or track agency replies in My Reports.';
 
 const EMPTY_STATE: AppStatePayload = {
   reports: [],
@@ -95,10 +125,13 @@ export default function App() {
     () => loadSavedLga() || DEFAULT_LGA
   );
   const [coords, setCoords] = useState<{ lat: number; lng: number }>(DEFAULT_COORDS);
+  const [landmark, setLandmark] = useState<string>('');
+  const [locationSource, setLocationSource] = useState<LocationSource>('gps');
   const [gpsStatus, setGpsStatus] = useState<
     'idle' | 'detecting' | 'detected' | 'fallback'
   >('idle');
   const [isLgaModalOpen, setIsLgaModalOpen] = useState(false);
+  const [isDemoModalOpen, setIsDemoModalOpen] = useState(false);
 
   // Silent per-device anti-abuse ID + localStorage tracking
   const [deviceId] = useState<string>(() => getOrCreateDeviceId());
@@ -106,10 +139,13 @@ export default function App() {
   const [confirmedIds, setConfirmedIds] = useState<string[]>(() =>
     loadConfirmedIds()
   );
+  const [confirmedProjectIds, setConfirmedProjectIds] = useState<string[]>(() =>
+    loadConfirmedProjectIds()
+  );
 
-  // Speak tab draft + AI result state
+  // Speak tab draft (up to 3 live stamped photos) + AI result state
   const [linkedProject, setLinkedProject] = useState<KwaraProject | null>(null);
-  const [draftPhotoUrl, setDraftPhotoUrl] = useState<string | null>(null);
+  const [draftPhotoUrls, setDraftPhotoUrls] = useState<string[]>([]);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
   const [lastResult, setLastResult] = useState<AnalyzeResponsePayload | null>(null);
@@ -117,45 +153,88 @@ export default function App() {
 
   // Camera modal target
   const [cameraTarget, setCameraTarget] = useState<
-    null | { mode: 'draft' } | { mode: 'proof'; reportId: string }
+    | null
+    | { mode: 'draft' }
+    | { mode: 'proof'; reportId: string; replace?: boolean }
   >(null);
   const [isVerifyingPhoto, setIsVerifyingPhoto] = useState(false);
   const [photoVerifyError, setPhotoVerifyError] = useState<string | null>(null);
-  const pendingProofRef = useRef<{ reportId: string; photoDataUrl: string } | null>(
-    null
-  );
+  const pendingProofRef = useRef<{
+    reportId: string;
+    photoDataUrl: string;
+    replace?: boolean;
+  } | null>(null);
 
-  // My Reports focused tracking ID
+  // My Reports focused tracking ID & Impact focused project ID
   const [focusedReportId, setFocusedReportId] = useState<string | null>(null);
+  const [focusedProjectId, setFocusedProjectId] = useState<string | null>(null);
 
-  // Gemini 3.8 TTS playback state across Guide, Result Card, My Reports, and Achievement Ledger
+  // Natural TTS playback state across Guide, Result Card, Pulse, My Reports, and Achievement Ledger
   const [guidePlaybackPhase, setGuidePlaybackPhase] =
     useState<PlaybackPhase>('idle');
+  const [activeGuideLang, setActiveGuideLang] =
+    useState<GuideLanguageCode | null>(null);
   const [resultPlaybackPhase, setResultPlaybackPhase] =
     useState<PlaybackPhase>('idle');
+  const [resultSpeechLang, setResultSpeechLang] =
+    useState<GuideLanguageCode | null>(null);
+  const [speakingPulseReportId, setSpeakingPulseReportId] = useState<
+    string | null
+  >(null);
+  const [pulsePlaybackPhase, setPulsePlaybackPhase] =
+    useState<PlaybackPhase>('idle');
+  const [speakingPulseLang, setSpeakingPulseLang] =
+    useState<GuideLanguageCode | null>(null);
   const [speakingReportId, setSpeakingReportId] = useState<string | null>(null);
   const [reportPlaybackPhase, setReportPlaybackPhase] =
     useState<PlaybackPhase>('idle');
+  const [speakingReportLang, setSpeakingReportLang] =
+    useState<GuideLanguageCode | null>(null);
   const [speakingLedgerKey, setSpeakingLedgerKey] = useState<string | null>(null);
   const [ledgerPlaybackPhase, setLedgerPlaybackPhase] =
     useState<PlaybackPhase>('idle');
+  const [speakingLedgerLang, setSpeakingLedgerLang] =
+    useState<GuideLanguageCode | null>(null);
+
+  const speechRequestSeqRef = useRef(0);
+
+  // Hide sticky Citizen bottom nav when mobile on-screen keyboard is open
+  const isKeyboardOpen = useMobileKeyboardOpen();
 
   // Agency reset loading state
   const [isResetting, setIsResetting] = useState(false);
 
   const resetAllAudioStates = useCallback(() => {
+    speechRequestSeqRef.current += 1;
     stopSpeaking();
     setGuidePlaybackPhase('idle');
+    setActiveGuideLang(null);
     setResultPlaybackPhase('idle');
+    setResultSpeechLang(null);
+    setSpeakingPulseReportId(null);
+    setPulsePlaybackPhase('idle');
+    setSpeakingPulseLang(null);
     setSpeakingReportId(null);
     setReportPlaybackPhase('idle');
+    setSpeakingReportLang(null);
     setSpeakingLedgerKey(null);
     setLedgerPlaybackPhase('idle');
+    setSpeakingLedgerLang(null);
   }, []);
 
   const applyServerState = useCallback((next: AppStatePayload) => {
     setAppState(next);
     saveCachedState(next);
+    setLastResult((prev) => {
+      if (!prev || !prev.report) return prev;
+      const freshReport = next.reports.find((r) => r.id === prev.report?.id);
+      if (!freshReport) return null;
+      return {
+        ...prev,
+        report: freshReport,
+        state: next,
+      };
+    });
   }, []);
 
   const syncState = useCallback(async () => {
@@ -191,12 +270,31 @@ export default function App() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, [resetAllAudioStates, syncState]);
 
+  // Live 5-second silent polling + instant focus & tab-visibility refresh
   useEffect(() => {
     void syncState();
     const poll = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void syncState();
+      }
+    }, 5000);
+
+    const handleFocus = () => {
       void syncState();
-    }, 8000);
-    return () => window.clearInterval(poll);
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void syncState();
+      }
+    };
+
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.clearInterval(poll);
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
   }, [syncState]);
 
   useEffect(() => {
@@ -220,12 +318,18 @@ export default function App() {
         setCoords({ lat: latitude, lng: longitude });
         if (forceOverride || !loadSavedLga()) {
           setSelectedLga(detected);
+          setLocationSource('gps');
+        }
+        if (forceOverride) {
+          setLandmark('');
         }
         setGpsStatus('detected');
       },
       () => {
         if (forceOverride) {
           setSelectedLga(DEFAULT_LGA);
+          setLocationSource('gps');
+          setLandmark('');
         }
         setCoords(DEFAULT_COORDS);
         setGpsStatus('fallback');
@@ -241,17 +345,32 @@ export default function App() {
   const handleManualSelectLga = (lga: KwaraLga) => {
     setSelectedLga(lga);
     saveManualLga(lga);
+    setLocationSource('lga');
     const lgaCenter = KWARA_LGA_COORDS.find((c) => c.lga === lga);
     if (lgaCenter) {
       setCoords({ lat: lgaCenter.lat, lng: lgaCenter.lng });
     }
   };
 
-  // Submit audio/text/photo to POST /api/analyze with silent deviceId + auto-play Gemini TTS reply
+  const handleConfirmPinnedLocation = (selection: PinnedLocationSelection) => {
+    setSelectedLga(selection.lga);
+    saveManualLga(selection.lga);
+    setCoords({ lat: selection.lat, lng: selection.lng });
+    setLandmark(selection.landmark);
+    setLocationSource(selection.source);
+  };
+
+  // Submit audio/text/photos to POST /api/analyze with silent deviceId + pinned location + auto-play TTS reply
   const handleSubmitAnalyze = useCallback(
-    async (payload: AnalyzeRequestPayload) => {
+    async (payload: AnalyzeRequestPayload): Promise<boolean> => {
       const payloadWithDevice: AnalyzeRequestPayload = {
         ...payload,
+        lat: payload.lat ?? coords.lat,
+        lng: payload.lng ?? coords.lng,
+        landmark:
+          payload.landmark !== undefined
+            ? payload.landmark
+            : landmark.trim() || null,
         deviceId,
       };
       pendingPayloadRef.current = payloadWithDevice;
@@ -265,7 +384,7 @@ export default function App() {
         setLastResult(res);
         pendingPayloadRef.current = null;
 
-        setDraftPhotoUrl(null);
+        setDraftPhotoUrls([]);
         setLinkedProject(null);
 
         if (res.report) {
@@ -281,25 +400,60 @@ export default function App() {
           });
         }
 
-        // Auto-play the natural Gemini TTS reply for non-readers
+        // Auto-play the natural spoken reply (English -> Gemini TTS; Yoruba/Hausa/Pidgin -> 9jaLingo + Gemini fallback)
         if (res.triage.citizen_reply) {
+          speechRequestSeqRef.current += 1;
+          const autoLang = detectVoiceLanguageHint(
+            res.report?.detected_language || res.triage.detected_language
+          );
           setGuidePlaybackPhase('idle');
+          setActiveGuideLang(null);
+          setSpeakingPulseReportId(null);
+          setPulsePlaybackPhase('idle');
+          setSpeakingPulseLang(null);
           setSpeakingReportId(null);
           setReportPlaybackPhase('idle');
+          setSpeakingReportLang(null);
           setSpeakingLedgerKey(null);
           setLedgerPlaybackPhase('idle');
-          void speakNaturalVoice(res.triage.citizen_reply, (phase) => {
-            setResultPlaybackPhase(phase);
-          });
+          setSpeakingLedgerLang(null);
+          setResultSpeechLang(autoLang);
+          void speakNaturalVoice(
+            res.triage.citizen_reply,
+            (phase) => {
+              setResultPlaybackPhase(phase);
+              if (phase === 'idle') {
+                setResultSpeechLang(null);
+              }
+            },
+            autoLang
+          );
         }
+        return true;
       } catch {
         setAnalyzeError('Network busy, tap to retry');
+        return false;
       } finally {
         setIsAnalyzing(false);
       }
     },
-    [applyServerState, deviceId]
+    [applyServerState, coords.lat, coords.lng, deviceId, landmark]
   );
+
+  const handleTriggerDemoScenario = (sampleText: string) => {
+    setIsDemoModalOpen(false);
+    setCitizenTab('speak');
+    triggerTtsWarmup();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    void handleSubmitAnalyze({
+      text: sampleText,
+      photoDataUrl: draftPhotoUrls[0] ?? null,
+      photoDataUrls: draftPhotoUrls,
+      lga: selectedLga,
+      linkedProjectId: linkedProject?.id ?? null,
+      reporterName: 'Anonymous',
+    });
+  };
 
   const handleRetryAnalyze = useCallback(async () => {
     if (!pendingPayloadRef.current || isAnalyzing) return;
@@ -307,22 +461,32 @@ export default function App() {
   }, [handleSubmitAnalyze, isAnalyzing]);
 
   const handleDismissResult = () => {
+    speechRequestSeqRef.current += 1;
     stopSpeaking();
     setResultPlaybackPhase('idle');
+    setResultSpeechLang(null);
     setLastResult(null);
     setPhotoVerifyError(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  // Verify live photo proof on an existing report via POST /api/verify-photo
+  // Verify live photo proof on an existing report via POST /api/verify-photo (append or replace)
   const submitPhotoProof = useCallback(
-    async (reportId: string, photoDataUrl: string) => {
-      pendingProofRef.current = { reportId, photoDataUrl };
+    async (
+      reportId: string,
+      photoDataUrl: string,
+      options?: { replace?: boolean }
+    ) => {
+      pendingProofRef.current = {
+        reportId,
+        photoDataUrl,
+        replace: options?.replace,
+      };
       setIsVerifyingPhoto(true);
       setPhotoVerifyError(null);
 
       try {
-        const res = await verifyPhotoProof(reportId, photoDataUrl);
+        const res = await verifyPhotoProof(reportId, photoDataUrl, options);
         applyServerState(res.state);
         pendingProofRef.current = null;
 
@@ -334,6 +498,7 @@ export default function App() {
                 triage: {
                   ...prev.triage,
                   photo_verification: res.photo_verification,
+                  photo_reason: res.photo_reason,
                 },
                 state: res.state,
               }
@@ -354,14 +519,25 @@ export default function App() {
     if (!target) return;
 
     if (target.mode === 'draft') {
-      setDraftPhotoUrl(stampedDataUrl);
+      setDraftPhotoUrls((prev) => [...prev, stampedDataUrl].slice(0, 3));
     } else {
-      void submitPhotoProof(target.reportId, stampedDataUrl);
+      void submitPhotoProof(target.reportId, stampedDataUrl, {
+        replace: target.replace,
+      });
     }
   };
 
-  // Max-1-per-device "Me Too" confirmation toggle backed by server-side deviceId lock
+  // Max-1-per-device "Me Too" confirmation toggle backed by server-side deviceId & self-report guard
   const handleToggleConfirm = async (reportId: string) => {
+    const targetReport = appState.reports.find((r) => r.id === reportId);
+    if (
+      (targetReport?.createdByDeviceId &&
+        targetReport.createdByDeviceId === deviceId) ||
+      myReportIds.includes(reportId)
+    ) {
+      return;
+    }
+
     const alreadyConfirmed = confirmedIds.includes(reportId);
     const action: 'add' | 'remove' = alreadyConfirmed ? 'remove' : 'add';
 
@@ -379,7 +555,7 @@ export default function App() {
           ? {
               ...r,
               confirmations: Math.max(
-                0,
+                1,
                 r.confirmations + (action === 'add' ? 1 : -1)
               ),
             }
@@ -400,6 +576,90 @@ export default function App() {
     }
   };
 
+  // Max-1-per-device "Confirm Progress" toggle on Ongoing Projects
+  const handleToggleConfirmProject = async (projectId: string) => {
+    const alreadyConfirmed = confirmedProjectIds.includes(projectId);
+    const action: 'add' | 'remove' = alreadyConfirmed ? 'remove' : 'add';
+
+    const nextIds = alreadyConfirmed
+      ? confirmedProjectIds.filter((id) => id !== projectId)
+      : [...confirmedProjectIds, projectId];
+
+    setConfirmedProjectIds(nextIds);
+    saveConfirmedProjectIds(nextIds);
+
+    setAppState((prev) => ({
+      ...prev,
+      projects: prev.projects.map((p) =>
+        p.id === projectId
+          ? {
+              ...p,
+              progress_confirmations: Math.max(
+                0,
+                (p.progress_confirmations ?? 0) + (action === 'add' ? 1 : -1)
+              ),
+            }
+          : p
+      ),
+    }));
+
+    try {
+      const res = await toggleProjectProgressConfirm(projectId, action, deviceId);
+      applyServerState(res.state);
+      if (res.already_confirmed && !nextIds.includes(projectId)) {
+        const synced = [...nextIds, projectId];
+        setConfirmedProjectIds(synced);
+        saveConfirmedProjectIds(synced);
+      }
+    } catch {
+      // Keep optimistic fallback
+    }
+  };
+
+  // Citizen inline edit of their own report summary (authorized by deviceId on backend)
+  const handleCitizenEditReport = useCallback(
+    async (reportId: string, nextSummary: string) => {
+      const res = await editCitizenReport(reportId, nextSummary, deviceId);
+      applyServerState(res.state);
+      setLastResult((prev) =>
+        prev && prev.report && prev.report.id === reportId
+          ? {
+              ...prev,
+              report: res.report,
+              triage: {
+                ...prev.triage,
+                formal_summary: res.report.formal_summary,
+              },
+              state: res.state,
+            }
+          : prev
+      );
+    },
+    [applyServerState, deviceId]
+  );
+
+  // Citizen delete of their own report (authorized by deviceId on backend)
+  const handleCitizenDeleteReport = useCallback(
+    async (reportId: string) => {
+      const res = await deleteCitizenReport(reportId, deviceId);
+      applyServerState(res.state);
+      const updatedMyIds = removeMyReportId(reportId);
+      setMyReportIds(updatedMyIds);
+      setConfirmedIds((prev) => {
+        const next = prev.filter((id) => id !== reportId);
+        saveConfirmedIds(next);
+        return next;
+      });
+      if (focusedReportId === reportId) {
+        setFocusedReportId(null);
+      }
+      setLastResult((prev) =>
+        prev && prev.report && prev.report.id === reportId ? null : prev
+      );
+    },
+    [applyServerState, deviceId, focusedReportId]
+  );
+
   // Impact -> 1-tap Report jumps to Speak, scrolls to top, auto-sets LGA, shows Linked banner
   const handleReportProject = (project: KwaraProject) => {
     setLinkedProject(project);
@@ -414,84 +674,228 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  // Natural Gemini 3.8 TTS toggles
-  const handleToggleHearGuide = () => {
-    if (guidePlaybackPhase !== 'idle') {
-      stopSpeaking();
-      setGuidePlaybackPhase('idle');
-      return;
-    }
-    setResultPlaybackPhase('idle');
-    setSpeakingReportId(null);
-    setReportPlaybackPhase('idle');
-    setSpeakingLedgerKey(null);
-    setLedgerPlaybackPhase('idle');
+  const handleOpenLinkedProject = (projectId: string) => {
+    setFocusedProjectId(projectId);
+    setCitizenTab('projects');
+  };
 
-    void speakNaturalVoice(CITIZEN_GUIDE_SPEECH, (phase) => {
+  // Natural TTS & 4-language Hear Guide toggles
+  const handleSelectGuideLanguage = (lang: GuideLanguageCode) => {
+    resetAllAudioStates();
+    setActiveGuideLang(lang);
+
+    void playPreloadedGuideAudio(lang, (phase) => {
       setGuidePlaybackPhase(phase);
+      if (phase === 'idle') {
+        setActiveGuideLang(null);
+      }
     });
   };
 
-  const handleToggleSpeakResult = (text: string) => {
-    if (resultPlaybackPhase !== 'idle') {
-      stopSpeaking();
-      setResultPlaybackPhase('idle');
-      return;
-    }
-    setGuidePlaybackPhase('idle');
-    setSpeakingReportId(null);
-    setReportPlaybackPhase('idle');
-    setSpeakingLedgerKey(null);
-    setLedgerPlaybackPhase('idle');
-    void speakNaturalVoice(text, (phase) => {
-      setResultPlaybackPhase(phase);
-    });
+  const handleStopGuide = () => {
+    resetAllAudioStates();
   };
 
-  const handleToggleSpeakReport = (report: CivicReport) => {
-    if (speakingReportId === report.id && reportPlaybackPhase !== 'idle') {
-      stopSpeaking();
-      setSpeakingReportId(null);
-      setReportPlaybackPhase('idle');
-      return;
+  // 4-Language Listen for Speak Result Card
+  const handleSelectSpeakResultLanguage = async (
+    lang: GuideLanguageCode,
+    editedSummaryOverride?: string | null
+  ) => {
+    if (!lastResult) return;
+    resetAllAudioStates();
+    const seq = speechRequestSeqRef.current;
+    setResultSpeechLang(lang);
+    setResultPlaybackPhase('loading');
+
+    const detectedLang = detectVoiceLanguageHint(
+      lastResult.report?.detected_language || lastResult.triage.detected_language
+    );
+
+    let textToSpeak = '';
+    try {
+      if (editedSummaryOverride && editedSummaryOverride.trim()) {
+        textToSpeak =
+          lang === detectedLang
+            ? editedSummaryOverride.trim()
+            : await requestPlainTranslation(
+                editedSummaryOverride.trim(),
+                lang,
+                lastResult.report?.id
+              );
+      } else if (lang === detectedLang && lastResult.triage.citizen_reply) {
+        textToSpeak = lastResult.triage.citizen_reply;
+      } else if (lastResult.report?.translations?.[lang]) {
+        textToSpeak = lastResult.report.translations[lang] as string;
+      } else {
+        const baseText = buildResultCardSpeech(lastResult);
+        textToSpeak =
+          lang === 'en' && detectedLang === 'en'
+            ? baseText
+            : await requestPlainTranslation(
+                baseText,
+                lang,
+                lastResult.report?.id
+              );
+      }
+    } catch {
+      textToSpeak = buildResultCardSpeech(lastResult, editedSummaryOverride);
     }
-    setGuidePlaybackPhase('idle');
-    setResultPlaybackPhase('idle');
-    setSpeakingLedgerKey(null);
-    setLedgerPlaybackPhase('idle');
+
+    if (speechRequestSeqRef.current !== seq) return;
+
+    await speakNaturalVoice(
+      textToSpeak,
+      (phase) => {
+        if (speechRequestSeqRef.current !== seq) return;
+        setResultPlaybackPhase(phase);
+        if (phase === 'idle') {
+          setResultSpeechLang(null);
+        }
+      },
+      lang
+    );
+  };
+
+  // 4-Language Listen for Community Pulse cards
+  const handleSpeakPulseReportInLanguage = async (
+    report: CivicReport,
+    lang: GuideLanguageCode
+  ) => {
+    resetAllAudioStates();
+    const seq = speechRequestSeqRef.current;
+    setSpeakingPulseReportId(report.id);
+    setSpeakingPulseLang(lang);
+    setPulsePlaybackPhase('loading');
+
+    let localizedSummary = getReportSummaryForLanguage(report, lang);
+    if (!localizedSummary) {
+      try {
+        localizedSummary = await requestPlainTranslation(
+          report.display_summary || report.formal_summary,
+          lang,
+          report.id
+        );
+      } catch {
+        localizedSummary = report.display_summary || report.formal_summary;
+      }
+    }
+
+    if (speechRequestSeqRef.current !== seq) return;
+
+    const speechBody =
+      lang === 'en'
+        ? buildPulseCardSpeech(report, localizedSummary)
+        : localizedSummary;
+
+    await speakNaturalVoice(
+      speechBody,
+      (phase) => {
+        if (speechRequestSeqRef.current !== seq) return;
+        setPulsePlaybackPhase(phase);
+        if (phase === 'idle') {
+          setSpeakingPulseReportId(null);
+          setSpeakingPulseLang(null);
+        }
+      },
+      lang
+    );
+  };
+
+  // 4-Language Listen for My Reports cards
+  const handleSpeakReportInLanguage = async (
+    report: CivicReport,
+    lang: GuideLanguageCode
+  ) => {
+    resetAllAudioStates();
+    const seq = speechRequestSeqRef.current;
     setSpeakingReportId(report.id);
+    setSpeakingReportLang(lang);
+    setReportPlaybackPhase('loading');
 
-    const speechBody = report.official_reply
-      ? `Report ${report.id} is currently ${report.status}. Official reply from ${report.agency}: ${report.official_reply}`
-      : `Report ${report.id} is currently ${report.status} with ${report.agency}. ${report.citizen_reply}`;
-
-    void speakNaturalVoice(speechBody, (phase) => {
-      setReportPlaybackPhase(phase);
-      if (phase === 'idle') {
-        setSpeakingReportId(null);
+    let localizedSummary = getReportSummaryForLanguage(report, lang);
+    if (!localizedSummary) {
+      try {
+        localizedSummary = await requestPlainTranslation(
+          report.display_summary || report.formal_summary,
+          lang,
+          report.id
+        );
+      } catch {
+        localizedSummary = report.display_summary || report.formal_summary;
       }
-    });
+    }
+
+    if (speechRequestSeqRef.current !== seq) return;
+
+    let speechBody =
+      lang === 'en'
+        ? buildMyReportCardSpeech(report, localizedSummary)
+        : localizedSummary;
+
+    if (lang !== 'en' && report.official_reply) {
+      try {
+        const translatedReply = await requestPlainTranslation(
+          report.official_reply,
+          lang
+        );
+        if (speechRequestSeqRef.current !== seq) return;
+        speechBody = `${localizedSummary} ${translatedReply}`;
+      } catch {
+        // Keep clean localized summary
+      }
+    }
+
+    if (speechRequestSeqRef.current !== seq) return;
+
+    await speakNaturalVoice(
+      speechBody,
+      (phase) => {
+        if (speechRequestSeqRef.current !== seq) return;
+        setReportPlaybackPhase(phase);
+        if (phase === 'idle') {
+          setSpeakingReportId(null);
+          setSpeakingReportLang(null);
+        }
+      },
+      lang
+    );
   };
 
-  const handleToggleSpeakLedger = (key: string, text: string) => {
-    if (speakingLedgerKey === key && ledgerPlaybackPhase !== 'idle') {
-      stopSpeaking();
-      setSpeakingLedgerKey(null);
-      setLedgerPlaybackPhase('idle');
-      return;
-    }
-    setGuidePlaybackPhase('idle');
-    setResultPlaybackPhase('idle');
-    setSpeakingReportId(null);
-    setReportPlaybackPhase('idle');
+  // 4-Language Listen for Achievement Ledger summary & cards
+  const handleSpeakLedgerInLanguage = async (
+    key: string,
+    englishText: string,
+    lang: GuideLanguageCode
+  ) => {
+    resetAllAudioStates();
+    const seq = speechRequestSeqRef.current;
     setSpeakingLedgerKey(key);
+    setSpeakingLedgerLang(lang);
+    setLedgerPlaybackPhase('loading');
 
-    void speakNaturalVoice(text, (phase) => {
-      setLedgerPlaybackPhase(phase);
-      if (phase === 'idle') {
-        setSpeakingLedgerKey(null);
+    let speechBody = englishText;
+    if (lang !== 'en') {
+      try {
+        speechBody = await requestPlainTranslation(englishText, lang);
+      } catch {
+        speechBody = englishText;
       }
-    });
+    }
+
+    if (speechRequestSeqRef.current !== seq) return;
+
+    await speakNaturalVoice(
+      speechBody,
+      (phase) => {
+        if (speechRequestSeqRef.current !== seq) return;
+        setLedgerPlaybackPhase(phase);
+        if (phase === 'idle') {
+          setSpeakingLedgerKey(null);
+          setSpeakingLedgerLang(null);
+        }
+      },
+      lang
+    );
   };
 
   const handleAgencyUpdate = async (
@@ -499,6 +903,34 @@ export default function App() {
     patch: { status?: ReportStatus; official_reply?: string | null }
   ) => {
     const res = await updateAgencyReport(reportId, patch);
+    applyServerState(res.state);
+  };
+
+  const handleAgencyDeleteReport = async (reportId: string) => {
+    const res = await deleteAgencyReport(reportId);
+    applyServerState(res.state);
+  };
+
+  const handleDeleteFlagged = async (flaggedId: string) => {
+    const res = await deleteFlaggedLog(flaggedId);
+    applyServerState(res.state);
+  };
+
+  const handleCreateProject = async (payload: CreateProjectPayload) => {
+    const res = await createAgencyProject(payload);
+    applyServerState(res.state);
+  };
+
+  const handleUpdateProject = async (
+    projectId: string,
+    patch: UpdateProjectPayload
+  ) => {
+    const res = await updateAgencyProject(projectId, patch);
+    applyServerState(res.state);
+  };
+
+  const handleDeleteProject = async (projectId: string) => {
+    const res = await deleteAgencyProject(projectId);
     applyServerState(res.state);
   };
 
@@ -510,15 +942,26 @@ export default function App() {
       applyServerState(fresh);
       clearMyReportIds();
       clearConfirmedIds();
+      clearConfirmedProjectIds();
       setMyReportIds([]);
       setConfirmedIds([]);
+      setConfirmedProjectIds([]);
+      setDraftPhotoUrls([]);
       setLastResult(null);
       setAnalyzeError(null);
       setFocusedReportId(null);
+      setFocusedProjectId(null);
     } finally {
       setIsResetting(false);
     }
   };
+
+  const cameraPhotoCountLabel =
+    cameraTarget?.mode === 'draft'
+      ? `Photo ${Math.min(3, draftPhotoUrls.length + 1)} of 3`
+      : cameraTarget?.mode === 'proof' && cameraTarget.replace
+      ? 'Replace Photo'
+      : null;
 
   // ROUTE /agency: Full-width responsive MDA web dashboard (NOT squeezed into 430px)
   if (route === 'agency') {
@@ -526,11 +969,17 @@ export default function App() {
       <AgencyView
         reports={appState.reports}
         flaggedLogs={appState.flaggedLogs}
+        projects={appState.projects}
         moodCounts={appState.moodCounts}
         achievementsCount={appState.achievements.length}
         isResetting={isResetting}
         onNavigateCitizen={() => navigateTo('citizen')}
         onUpdateReport={handleAgencyUpdate}
+        onDeleteReport={handleAgencyDeleteReport}
+        onDeleteFlagged={handleDeleteFlagged}
+        onCreateProject={handleCreateProject}
+        onUpdateProject={handleUpdateProject}
+        onDeleteProject={handleDeleteProject}
         onResetDemo={handleResetDemo}
       />
     );
@@ -542,51 +991,80 @@ export default function App() {
       <div className="w-full max-w-[430px] min-h-screen bg-[#F7F8FA] flex flex-col relative sm:border-x sm:border-slate-200/80 sm:shadow-[0_0_40px_rgba(15,23,42,0.06)]">
         <TopBar
           guidePlaybackPhase={guidePlaybackPhase}
-          onToggleHearGuide={handleToggleHearGuide}
+          activeGuideLang={activeGuideLang}
+          onSelectGuideLanguage={handleSelectGuideLanguage}
+          onStopGuide={handleStopGuide}
+          onOpenDemoModal={() => setIsDemoModalOpen(true)}
         />
 
         {/* Dedicated Location Context Strip below Top Bar */}
         <LocationStrip
           selectedLga={selectedLga}
+          coords={coords}
+          locationSource={locationSource}
+          landmark={landmark}
           onOpenLgaModal={() => setIsLgaModalOpen(true)}
         />
 
-        {/* Generous uniform edge spacing: px-5 pt-5 pb-28 space-y-6 */}
-        <main className="flex-1 w-full px-5 pt-5 pb-28 space-y-6">
+        {/* Generous uniform edge spacing with extra pb-32 clearance for mobile keyboards */}
+        <main className="flex-1 w-full px-5 pt-5 pb-32 space-y-6">
           {citizenTab === 'speak' && (
             <SpeakTab
               selectedLga={selectedLga}
+              deviceId={deviceId}
+              myReportIds={myReportIds}
               reports={appState.reports}
+              projects={appState.projects}
               confirmedIds={confirmedIds}
               linkedProject={linkedProject}
-              attachedPhotoUrl={draftPhotoUrl}
+              attachedPhotoUrls={draftPhotoUrls}
               isAnalyzing={isAnalyzing}
               analyzeError={analyzeError}
               hasPendingRetry={pendingPayloadRef.current !== null}
               lastResult={lastResult}
               resultPlaybackPhase={resultPlaybackPhase}
+              resultSpeechLang={resultSpeechLang}
+              speakingPulseReportId={speakingPulseReportId}
+              pulsePlaybackPhase={pulsePlaybackPhase}
+              speakingPulseLang={speakingPulseLang}
               isVerifyingPhoto={isVerifyingPhoto}
               photoVerifyError={photoVerifyError}
               onOpenCameraForDraft={() => setCameraTarget({ mode: 'draft' })}
-              onRemoveDraftPhoto={() => setDraftPhotoUrl(null)}
+              onRemoveDraftPhoto={(idx) =>
+                setDraftPhotoUrls((prev) => prev.filter((_, i) => i !== idx))
+              }
               onClearLinkedProject={() => setLinkedProject(null)}
               onSubmitAnalyze={handleSubmitAnalyze}
               onRetryAnalyze={handleRetryAnalyze}
               onDismissResult={handleDismissResult}
+              onEditReport={handleCitizenEditReport}
+              onDeleteReport={handleCitizenDeleteReport}
               onToggleConfirm={handleToggleConfirm}
-              onToggleSpeak={handleToggleSpeakResult}
+              onSelectSpeakResultLanguage={(lang, editedOverride) =>
+                void handleSelectSpeakResultLanguage(lang, editedOverride)
+              }
+              onStopSpeakResult={resetAllAudioStates}
+              onSpeakPulseReportInLanguage={(report, lang) =>
+                void handleSpeakPulseReportInLanguage(report, lang)
+              }
+              onStopSpeakPulse={resetAllAudioStates}
               onAddPhotoProofToReport={(reportId) =>
-                setCameraTarget({ mode: 'proof', reportId })
+                setCameraTarget({ mode: 'proof', reportId, replace: false })
+              }
+              onReplacePhotoProofOnReport={(reportId) =>
+                setCameraTarget({ mode: 'proof', reportId, replace: true })
               }
               onRetryPhotoProof={() => {
                 if (pendingProofRef.current) {
                   void submitPhotoProof(
                     pendingProofRef.current.reportId,
-                    pendingProofRef.current.photoDataUrl
+                    pendingProofRef.current.photoDataUrl,
+                    { replace: pendingProofRef.current.replace }
                   );
                 }
               }}
               onViewInMyReports={handleViewInMyReports}
+              onOpenLinkedProject={handleOpenLinkedProject}
             />
           )}
 
@@ -594,23 +1072,42 @@ export default function App() {
             <ProjectsTab
               selectedLga={selectedLga}
               projects={appState.projects}
+              reports={appState.reports}
               achievements={appState.achievements}
+              confirmedProjectIds={confirmedProjectIds}
+              focusedProjectId={focusedProjectId}
               speakingLedgerKey={speakingLedgerKey}
               ledgerPlaybackPhase={ledgerPlaybackPhase}
+              speakingLedgerLang={speakingLedgerLang}
+              onClearFocusedProject={() => setFocusedProjectId(null)}
               onReportProject={handleReportProject}
-              onToggleSpeakLedger={handleToggleSpeakLedger}
+              onToggleConfirmProject={handleToggleConfirmProject}
+              onViewReport={handleViewInMyReports}
+              onSpeakLedgerInLanguage={(key, text, lang) =>
+                void handleSpeakLedgerInLanguage(key, text, lang)
+              }
+              onStopSpeakLedger={resetAllAudioStates}
             />
           )}
 
           {citizenTab === 'my-reports' && (
             <MyReportsTab
               reports={appState.reports}
+              projects={appState.projects}
+              deviceId={deviceId}
               myReportIds={myReportIds}
               focusedReportId={focusedReportId}
               speakingReportId={speakingReportId}
               reportPlaybackPhase={reportPlaybackPhase}
+              speakingReportLang={speakingReportLang}
               onClearFocusedReport={() => setFocusedReportId(null)}
-              onToggleSpeakReport={handleToggleSpeakReport}
+              onSpeakReportInLanguage={(report, lang) =>
+                void handleSpeakReportInLanguage(report, lang)
+              }
+              onStopSpeakReport={resetAllAudioStates}
+              onEditReport={handleCitizenEditReport}
+              onDeleteReport={handleCitizenDeleteReport}
+              onOpenLinkedProject={handleOpenLinkedProject}
               onGoToSpeak={() => setCitizenTab('speak')}
             />
           )}
@@ -618,7 +1115,7 @@ export default function App() {
           {/* Subtle Agency Portal Footer Strip above sticky BottomNav */}
           <footer className="pt-4 border-t border-slate-200/80 flex items-center justify-between gap-3">
             <span className="text-[11px] font-medium text-slate-400">
-              KwaraTrack · Civic Demo
+              KwaraTrack · Civic Voice
             </span>
             <a
               href="/agency"
@@ -626,29 +1123,34 @@ export default function App() {
                 e.preventDefault();
                 navigateTo('agency');
               }}
-              className="min-h-[36px] px-2.5 -mr-2 rounded-lg text-xs font-semibold text-slate-600 hover:text-[#047857] hover:bg-emerald-50/70 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              className="min-h-[44px] px-3 -mr-2 rounded-xl text-xs font-semibold text-slate-600 hover:text-[#047857] hover:bg-emerald-50/70 inline-flex items-center gap-1.5 transition-colors duration-150 ease-out cursor-pointer"
             >
-              <Building2 className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Agency Portal (Demo)</span>
-              <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+              <Building2 className="w-3.5 h-3.5" strokeWidth={1.9} aria-hidden="true" />
+              <span>Agency Portal</span>
+              <ArrowUpRight className="w-3.5 h-3.5" strokeWidth={1.9} aria-hidden="true" />
             </a>
           </footer>
         </main>
 
-        <BottomNav
-          activeTab={citizenTab}
-          myReportCount={myReportIds.length}
-          onChangeTab={(tab) => {
-            setCitizenTab(tab);
-            void syncState();
-          }}
-        />
+        {!isKeyboardOpen && (
+          <BottomNav
+            activeTab={citizenTab}
+            myReportCount={myReportIds.length}
+            onChangeTab={(tab) => {
+              setCitizenTab(tab);
+              void syncState();
+            }}
+          />
+        )}
 
         <LgaModal
           isOpen={isLgaModalOpen}
           selectedLga={selectedLga}
+          coords={coords}
+          landmark={landmark}
+          locationSource={locationSource}
           gpsStatus={gpsStatus}
-          onSelectLga={handleManualSelectLga}
+          onConfirmLocation={handleConfirmPinnedLocation}
           onRetryGps={() => {
             detectGpsLga(true);
             setIsLgaModalOpen(false);
@@ -660,8 +1162,21 @@ export default function App() {
           isOpen={cameraTarget !== null}
           lga={selectedLga}
           coords={coords}
+          landmark={landmark}
+          photoCountLabel={cameraPhotoCountLabel}
           onCapture={handleCameraCapture}
           onClose={() => setCameraTarget(null)}
+        />
+
+        <DemoToolsModal
+          isOpen={isDemoModalOpen}
+          isBusy={isAnalyzing}
+          onTriggerScenario={handleTriggerDemoScenario}
+          onOpenAgencyPortal={() => {
+            setIsDemoModalOpen(false);
+            navigateTo('agency');
+          }}
+          onClose={() => setIsDemoModalOpen(false)}
         />
       </div>
     </div>

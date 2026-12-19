@@ -11,6 +11,7 @@ import {
   resolveKwaraLgaFromText,
 } from './kwaraData.ts';
 import {
+  applyLocationSelectionToPayload,
   applyNigerianSemanticAgencyRule,
   getReportSummaryForLanguage,
   isReportCommunityVerified,
@@ -18,6 +19,7 @@ import {
   isValidProjectImageUrl,
   parseAndNormalizeTriageJson,
   sanitizeReportPhotoUrls,
+  shouldPromptLocationConfirm,
   sortAgencyReports,
   stripMarkdownJsonFences,
 } from './triageUtils.ts';
@@ -384,4 +386,46 @@ test('parseAndNormalizeTriageJson and getReportSummaryForLanguage preserve origi
     'Ruwa ya cika hanyar Tanke saboda magudanar ruwa ta toshe.'
   );
 });
+
+test('shouldPromptLocationConfirm prompts ONLY when zero valid live photos are attached and applyLocationSelectionToPayload binds pinned coords', () => {
+  assert.equal(shouldPromptLocationConfirm(undefined), true);
+  assert.equal(shouldPromptLocationConfirm(null), true);
+  assert.equal(shouldPromptLocationConfirm([]), true);
+  assert.equal(shouldPromptLocationConfirm(['not-a-photo']), true);
+  assert.equal(
+    shouldPromptLocationConfirm(['data:image/jpeg;base64,/9j/4AAQ']),
+    false
+  );
+  assert.equal(
+    shouldPromptLocationConfirm([
+      'data:image/jpeg;base64,/9j/4AAQ',
+      'data:image/png;base64,iVBORw0KGgo=',
+    ]),
+    false
+  );
+
+  const enriched = applyLocationSelectionToPayload(
+    {
+      text: 'Broken water pipe by Olofa Way',
+      lga: 'Ilorin South',
+      reporterName: 'Anonymous',
+    },
+    {
+      lga: 'Offa',
+      lat: 8.149214,
+      lng: 4.718344,
+      landmark: 'Olofa Way Roundabout',
+      source: 'pinned',
+    },
+    true
+  );
+
+  assert.equal(enriched.lga, 'Offa');
+  assert.equal(enriched.lat, 8.14921);
+  assert.equal(enriched.lng, 4.71834);
+  assert.equal(enriched.landmark, 'Olofa Way Roundabout');
+  assert.equal(enriched.areaLabel, 'Olofa Way Roundabout');
+  assert.equal(enriched.locationSource, 'Pinned on Map');
+});
+
 

@@ -135,6 +135,8 @@ export interface TriageResult {
   citizen_reply: string;
 }
 
+export type ReportLocationSource = 'Current GPS' | 'Pinned on Map';
+
 export interface CivicReport {
   id: string;
   lga: KwaraLga;
@@ -159,6 +161,8 @@ export interface CivicReport {
   lat?: number | null;
   lng?: number | null;
   landmark?: string | null;
+  area_label?: string | null;
+  location_source?: ReportLocationSource | null;
   createdByDeviceId?: string | null;
   created_at: string;
   updated_at: string;
@@ -256,6 +260,8 @@ export interface AnalyzeRequestPayload {
   lat?: number | null;
   lng?: number | null;
   landmark?: string | null;
+  areaLabel?: string | null;
+  locationSource?: ReportLocationSource | null;
   linkedProjectId?: string | null;
   reporterName?: string;
   deviceId?: string;

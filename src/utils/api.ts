@@ -118,38 +118,6 @@ export async function updateAgencyReport(
   return parseResponse<{ report: CivicReport; state: AppStatePayload }>(res);
 }
 
-export async function deleteCitizenReport(
-  reportId: string,
-  deviceId: string
-): Promise<{ deleted: boolean; state: AppStatePayload }> {
-  const res = await fetch(`/api/reports/${encodeURIComponent(reportId)}`, {
-    method: 'DELETE',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ deviceId }),
-  });
-  return parseResponse<{ deleted: boolean; state: AppStatePayload }>(res);
-}
-
-export async function deleteAgencyReport(
-  reportId: string
-): Promise<{ deleted: boolean; state: AppStatePayload }> {
-  const res = await fetch(`/api/reports/${encodeURIComponent(reportId)}`, {
-    method: 'DELETE',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ isAgency: true }),
-  });
-  return parseResponse<{ deleted: boolean; state: AppStatePayload }>(res);
-}
-
-export async function deleteFlaggedLog(
-  flaggedId: string
-): Promise<{ deleted: boolean; state: AppStatePayload }> {
-  const res = await fetch(`/api/flagged/${encodeURIComponent(flaggedId)}`, {
-    method: 'DELETE',
-  });
-  return parseResponse<{ deleted: boolean; state: AppStatePayload }>(res);
-}
-
 export async function createAgencyProject(
   payload: CreateProjectPayload
 ): Promise<{ project: KwaraProject; state: AppStatePayload }> {

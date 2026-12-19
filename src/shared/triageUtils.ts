@@ -1,10 +1,12 @@
 import {
   DEFAULT_LGA,
+  detectNearestKwaraArea,
   isKwaraLga,
   isKwaraMda,
   resolveKwaraLgaFromText,
 } from './kwaraData.ts';
 import type {
+  AnalyzeRequestPayload,
   CivicReport,
   GuideLanguageCode,
   KwaraLga,
@@ -12,6 +14,7 @@ import type {
   PhotoVerificationStatus,
   PlainTranslations,
   ProjectMediaItem,
+  ReportLocationSource,
   TriageClassification,
   TriageIntent,
   TriageResult,
@@ -568,3 +571,52 @@ export function getReportSummaryForLanguage(
   const translated = report.translations?.[lang]?.trim();
   return translated || null;
 }
+
+/**
+ * Prompts the fast 2-option Location Confirm modal ONLY when a report is being
+ * submitted with zero valid live photos attached (live photos already carry on-site GPS).
+ */
+export function shouldPromptLocationConfirm(
+  photoUrls?: readonly string[] | null
+): boolean {
+  if (!Array.isArray(photoUrls) || photoUrls.length === 0) return true;
+  return !photoUrls.some((url) => isValidPhotoDataUrl(url));
+}
+
+export interface LocationSelectionInput {
+  lga: KwaraLga;
+  lat: number;
+  lng: number;
+  landmark: string;
+  source: 'gps' | 'pinned' | 'lga';
+}
+
+/**
+ * Applies a newly picked or pinned location to a held AnalyzeRequestPayload,
+ * guaranteeing consistent LGA, 5-decimal coords, areaLabel, and locationSource.
+ */
+export function applyLocationSelectionToPayload(
+  payload: AnalyzeRequestPayload,
+  selection: LocationSelectionInput,
+  forcePinnedSource = false
+): AnalyzeRequestPayload {
+  const cleanLandmark = selection.landmark.trim();
+  const areaLabel =
+    cleanLandmark ||
+    detectNearestKwaraArea(selection.lat, selection.lng, selection.lga);
+  const locationSource: ReportLocationSource =
+    forcePinnedSource || selection.source === 'pinned' || selection.source === 'lga'
+      ? 'Pinned on Map'
+      : 'Current GPS';
+
+  return {
+    ...payload,
+    lga: selection.lga,
+    lat: Number(selection.lat.toFixed(5)),
+    lng: Number(selection.lng.toFixed(5)),
+    landmark: cleanLandmark || null,
+    areaLabel,
+    locationSource,
+  };
+}
+

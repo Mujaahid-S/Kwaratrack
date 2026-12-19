@@ -8,7 +8,6 @@ import {
   Pencil,
   RefreshCw,
   ShieldAlert,
-  Trash2,
   TrendingUp,
   X,
 } from 'lucide-react';
@@ -48,7 +47,6 @@ interface AiResultCardProps {
   ) => void;
   onStopSpeak: () => void;
   onEditReport: (reportId: string, nextSummary: string) => Promise<void>;
-  onDeleteReport: (reportId: string) => Promise<void>;
   onAddPhotoProof: (reportId: string) => void;
   onReplacePhotoProof: (reportId: string) => void;
   onRetryPhotoProof?: () => void;
@@ -69,7 +67,6 @@ export function AiResultCard({
   onSelectSpeakLanguage,
   onStopSpeak,
   onEditReport,
-  onDeleteReport,
   onAddPhotoProof,
   onReplacePhotoProof,
   onRetryPhotoProof,
@@ -93,8 +90,6 @@ export function AiResultCard({
   const [hasBeenEdited, setHasBeenEdited] = useState(false);
   const [isSavingEdit, setIsSavingEdit] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
-  const [confirmingDelete, setConfirmingDelete] = useState(false);
-  const [isDeleting, setIsDeleting] = useState(false);
 
   const [displayLang, setDisplayLang] = useState<CardDisplayLanguage>('original');
   const [localTranslations, setLocalTranslations] = useState<
@@ -106,8 +101,6 @@ export function AiResultCard({
     setIsEditing(false);
     setHasBeenEdited(false);
     setEditError(null);
-    setConfirmingDelete(false);
-    setIsDeleting(false);
     setDisplayLang('original');
     setLocalTranslations({});
     setIsTranslating(false);
@@ -208,17 +201,6 @@ export function AiResultCard({
     }
   };
 
-  const handleConfirmDelete = async () => {
-    if (!report || isDeleting) return;
-    setIsDeleting(true);
-    try {
-      await onDeleteReport(report.id);
-    } catch {
-      setIsDeleting(false);
-      setConfirmingDelete(false);
-    }
-  };
-
   return (
     <section
       aria-label="Report Receipt and AI Triage Result"
@@ -269,58 +251,19 @@ export function AiResultCard({
               Recorded report summary
             </span>
             {canEditReport && !isEditing && (
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditDraft(report.display_summary || report.formal_summary);
-                    setEditError(null);
-                    setConfirmingDelete(false);
-                    setIsEditing(true);
-                  }}
-                  aria-label={`Edit report ${report.id}`}
-                  className="min-h-[38px] px-2.5 rounded-lg text-xs font-semibold text-[#047857] hover:bg-emerald-50 inline-flex items-center gap-1 transition-colors duration-150 ease-out cursor-pointer"
-                >
-                  <Pencil className="w-3.5 h-3.5" strokeWidth={1.9} aria-hidden="true" />
-                  <span>Edit</span>
-                </button>
-
-                {confirmingDelete ? (
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      disabled={isDeleting}
-                      onClick={() => void handleConfirmDelete()}
-                      className="min-h-[38px] px-2.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
-                    >
-                      {isDeleting ? (
-                        <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
-                      ) : (
-                        <Trash2 className="w-3 h-3" strokeWidth={1.9} aria-hidden="true" />
-                      )}
-                      <span>Confirm</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isDeleting}
-                      onClick={() => setConfirmingDelete(false)}
-                      className="min-h-[38px] px-2 rounded-lg text-xs font-semibold text-slate-500 hover:bg-slate-200/70 cursor-pointer"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmingDelete(true)}
-                    aria-label={`Delete report ${report.id}`}
-                    className="min-h-[38px] px-2.5 rounded-lg text-xs font-semibold text-slate-500 hover:text-red-600 hover:bg-red-50 inline-flex items-center gap-1 transition-colors duration-150 ease-out cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" strokeWidth={1.9} aria-hidden="true" />
-                    <span>Delete</span>
-                  </button>
-                )}
-              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditDraft(report.display_summary || report.formal_summary);
+                  setEditError(null);
+                  setIsEditing(true);
+                }}
+                aria-label={`Edit report ${report.id}`}
+                className="min-h-[38px] px-2.5 rounded-lg text-xs font-semibold text-[#047857] hover:bg-emerald-50 inline-flex items-center gap-1 transition-colors duration-150 ease-out cursor-pointer"
+              >
+                <Pencil className="w-3.5 h-3.5" strokeWidth={1.9} aria-hidden="true" />
+                <span>Edit</span>
+              </button>
             )}
           </div>
 

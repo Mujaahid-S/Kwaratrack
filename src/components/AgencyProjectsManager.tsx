@@ -113,6 +113,7 @@ interface AgencyProjectsManagerProps {
   projects: KwaraProject[];
   reports: CivicReport[];
   focusedProjectId?: string | null;
+  openNewProjectSignal?: number;
   onClearFocusedProject?: () => void;
   onOpenLinkedReport?: (reportId: string) => void;
   onCreateProject: (payload: CreateProjectPayload) => Promise<void>;
@@ -127,16 +128,33 @@ export function AgencyProjectsManager({
   projects,
   reports,
   focusedProjectId = null,
+  openNewProjectSignal = 0,
   onClearFocusedProject,
   onOpenLinkedReport,
   onCreateProject,
   onUpdateProject,
   onDeleteProject,
 }: AgencyProjectsManagerProps) {
-  const [showNewForm, setShowNewForm] = useState(false);
+  const [showNewForm, setShowNewForm] = useState(openNewProjectSignal > 0);
   const [expandedLinkedIds, setExpandedLinkedIds] = useState<
     Record<string, boolean>
   >({});
+
+  useEffect(() => {
+    if (openNewProjectSignal <= 0) return;
+    setShowNewForm(true);
+    const timer = window.setTimeout(() => {
+      const formEl = document.getElementById('agency-new-project-form');
+      if (formEl) {
+        formEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+      const titleInput = document.getElementById('new-project-title');
+      if (titleInput instanceof HTMLInputElement) {
+        titleInput.focus({ preventScroll: true });
+      }
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [openNewProjectSignal]);
 
   useEffect(() => {
     if (!focusedProjectId) return;
@@ -434,8 +452,9 @@ export function AgencyProjectsManager({
       {/* Expandable + New Project Creation Panel */}
       {showNewForm && (
         <form
+          id="agency-new-project-form"
           onSubmit={(e) => void handleCreateSubmit(e)}
-          className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_2px_10px_rgba(15,23,42,0.06)] p-6 space-y-5"
+          className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_2px_10px_rgba(15,23,42,0.06)] p-6 space-y-5 scroll-mt-24"
         >
           <div className="flex items-center justify-between gap-3 pb-3 border-b border-slate-100">
             <div>

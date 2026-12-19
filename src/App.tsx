@@ -13,6 +13,7 @@ import {
   type PinnedLocationSelection,
 } from './components/LgaModal.tsx';
 import { LiveCameraModal } from './components/LiveCameraModal.tsx';
+import { LocationConfirmModal } from './components/LocationConfirmModal.tsx';
 import {
   LocationStrip,
   type LocationSource,
@@ -27,9 +28,15 @@ import {
   KWARA_LGA_COORDS,
   SEED_ACHIEVEMENTS,
   SEED_PROJECTS,
+  detectNearestKwaraArea,
   detectNearestKwaraLga,
+  formatLgaWithArea,
 } from './shared/kwaraData.ts';
-import { getReportSummaryForLanguage } from './shared/triageUtils.ts';
+import {
+  applyLocationSelectionToPayload,
+  getReportSummaryForLanguage,
+  shouldPromptLocationConfirm,
+} from './shared/triageUtils.ts';
 import {
   buildMyReportCardSpeech,
   buildPulseCardSpeech,
@@ -53,9 +60,6 @@ import {
   analyzeSubmission,
   createAgencyProject,
   deleteAgencyProject,
-  deleteAgencyReport,
-  deleteCitizenReport,
-  deleteFlaggedLog,
   editCitizenReport,
   fetchAppState,
   requestPlainTranslation,
@@ -85,7 +89,6 @@ import {
   loadConfirmedProjectIds,
   loadMyReportIds,
   loadSavedLga,
-  removeMyReportId,
   saveCachedState,
   saveConfirmedIds,
   saveConfirmedProjectIds,
@@ -151,6 +154,19 @@ export default function App() {
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
   const [lastResult, setLastResult] = useState<AnalyzeResponsePayload | null>(null);
   const pendingPayloadRef = useRef<AnalyzeRequestPayload | null>(null);
+
+  // Fast Location Confirm state for no-photo submissions (preserves audio/text if cancelled)
+  const [heldSubmission, setHeldSubmission] = useState<{
+    payload: AnalyzeRequestPayload;
+    kind: 'voice' | 'text';
+  } | null>(null);
+  const [isLocationConfirmOpen, setIsLocationConfirmOpen] = useState(false);
+  const [isPickingLocationForSubmit, setIsPickingLocationForSubmit] =
+    useState(false);
+  const isPickingLocationForSubmitRef = useRef(false);
+  const [savedVoiceDraft, setSavedVoiceDraft] =
+    useState<AnalyzeRequestPayload | null>(null);
+  const [clearTypedTextSignal, setClearTypedTextSignal] = useState(0);
 
   // Camera modal target
   const [cameraTarget, setCameraTarget] = useState<
@@ -357,25 +373,33 @@ export default function App() {
     }
   };
 
-  const handleConfirmPinnedLocation = (selection: PinnedLocationSelection) => {
-    setSelectedLga(selection.lga);
-    saveManualLga(selection.lga);
-    setCoords({ lat: selection.lat, lng: selection.lng });
-    setLandmark(selection.landmark);
-    setLocationSource(selection.source);
-  };
-
-  // Submit audio/text/photos to POST /api/analyze with silent deviceId + pinned location + auto-play TTS reply
-  const handleSubmitAnalyze = useCallback(
+  // Execute audio/text/photos submission to POST /api/analyze with silent deviceId + pinned location + auto-play TTS reply
+  const executeSubmitAnalyze = useCallback(
     async (payload: AnalyzeRequestPayload): Promise<boolean> => {
+      const effectiveLat = payload.lat ?? coords.lat;
+      const effectiveLng = payload.lng ?? coords.lng;
+      const effectiveLandmark =
+        payload.landmark !== undefined
+          ? payload.landmark
+          : landmark.trim() || null;
+      const effectiveAreaLabel =
+        payload.areaLabel !== undefined
+          ? payload.areaLabel
+          : effectiveLandmark ||
+            detectNearestKwaraArea(effectiveLat, effectiveLng, payload.lga);
+      const effectiveLocationSource =
+        payload.locationSource ??
+        (locationSource === 'pinned' || locationSource === 'lga'
+          ? 'Pinned on Map'
+          : 'Current GPS');
+
       const payloadWithDevice: AnalyzeRequestPayload = {
         ...payload,
-        lat: payload.lat ?? coords.lat,
-        lng: payload.lng ?? coords.lng,
-        landmark:
-          payload.landmark !== undefined
-            ? payload.landmark
-            : landmark.trim() || null,
+        lat: effectiveLat,
+        lng: effectiveLng,
+        landmark: effectiveLandmark,
+        areaLabel: effectiveAreaLabel,
+        locationSource: effectiveLocationSource,
         deviceId,
       };
       pendingPayloadRef.current = payloadWithDevice;
@@ -391,6 +415,10 @@ export default function App() {
 
         setDraftPhotoUrls([]);
         setLinkedProject(null);
+        setSavedVoiceDraft(null);
+        if (payload.text && !payload.audioBase64 && !payload.audioBase64Wav) {
+          setClearTypedTextSignal((prev) => prev + 1);
+        }
 
         if (res.report) {
           const reportId = res.report.id;
@@ -449,15 +477,132 @@ export default function App() {
         setIsAnalyzing(false);
       }
     },
-    [applyServerState, coords.lat, coords.lng, deviceId, landmark]
+    [applyServerState, coords.lat, coords.lng, deviceId, landmark, locationSource]
   );
+
+  // Entry point for Citizen Speak (voice Stop) and Typed Send:
+  // - 1+ live photos attached -> submits immediately (photo already proves on-site GPS).
+  // - 0 photos attached -> holds audio/text safely and opens the fast 2-option Location Confirm modal.
+  const handleRequestSubmitAnalyze = useCallback(
+    async (
+      payload: AnalyzeRequestPayload
+    ): Promise<'submitted' | 'held' | 'failed'> => {
+      const photosToCheck =
+        payload.photoDataUrls && payload.photoDataUrls.length > 0
+          ? payload.photoDataUrls
+          : payload.photoDataUrl
+          ? [payload.photoDataUrl]
+          : [];
+
+      if (shouldPromptLocationConfirm(photosToCheck)) {
+        const kind: 'voice' | 'text' =
+          payload.audioBase64 || payload.audioBase64Wav ? 'voice' : 'text';
+        setHeldSubmission({ payload, kind });
+        setIsLocationConfirmOpen(true);
+        setIsPickingLocationForSubmit(false);
+        return 'held';
+      }
+
+      const succeeded = await executeSubmitAnalyze(payload);
+      return succeeded ? 'submitted' : 'failed';
+    },
+    [executeSubmitAnalyze]
+  );
+
+  const handleConfirmLocationHere = useCallback(() => {
+    if (!heldSubmission) {
+      setIsLocationConfirmOpen(false);
+      return;
+    }
+    const { payload } = heldSubmission;
+    setIsLocationConfirmOpen(false);
+    setIsPickingLocationForSubmit(false);
+    setHeldSubmission(null);
+    void executeSubmitAnalyze({
+      ...payload,
+      lga: selectedLga,
+      lat: coords.lat,
+      lng: coords.lng,
+      landmark: landmark.trim() || null,
+      areaLabel:
+        landmark.trim() ||
+        detectNearestKwaraArea(coords.lat, coords.lng, selectedLga),
+      locationSource:
+        locationSource === 'pinned' || locationSource === 'lga'
+          ? 'Pinned on Map'
+          : 'Current GPS',
+    });
+  }, [
+    coords.lat,
+    coords.lng,
+    executeSubmitAnalyze,
+    heldSubmission,
+    landmark,
+    locationSource,
+    selectedLga,
+  ]);
+
+  const handlePickDifferentLocationForSubmit = useCallback(() => {
+    setIsLocationConfirmOpen(false);
+    isPickingLocationForSubmitRef.current = true;
+    setIsPickingLocationForSubmit(true);
+    setIsLgaModalOpen(true);
+  }, []);
+
+  const handleCancelLocationConfirm = useCallback(() => {
+    setIsLocationConfirmOpen(false);
+    isPickingLocationForSubmitRef.current = false;
+    setIsPickingLocationForSubmit(false);
+    if (heldSubmission?.kind === 'voice') {
+      setSavedVoiceDraft(heldSubmission.payload);
+    }
+    setHeldSubmission(null);
+  }, [heldSubmission]);
+
+  const handleSendSavedVoiceDraft = useCallback(() => {
+    if (!savedVoiceDraft) return;
+    const enrichedPayload: AnalyzeRequestPayload = {
+      ...savedVoiceDraft,
+      photoDataUrl: draftPhotoUrls[0] ?? null,
+      photoDataUrls: draftPhotoUrls,
+      lga: selectedLga,
+      linkedProjectId: linkedProject?.id ?? savedVoiceDraft.linkedProjectId ?? null,
+    };
+    void handleRequestSubmitAnalyze(enrichedPayload);
+  }, [
+    draftPhotoUrls,
+    handleRequestSubmitAnalyze,
+    linkedProject,
+    savedVoiceDraft,
+    selectedLga,
+  ]);
+
+  const handleConfirmPinnedLocation = (selection: PinnedLocationSelection) => {
+    setSelectedLga(selection.lga);
+    saveManualLga(selection.lga);
+    setCoords({ lat: selection.lat, lng: selection.lng });
+    setLandmark(selection.landmark);
+    setLocationSource(selection.source);
+
+    if (isPickingLocationForSubmitRef.current && heldSubmission) {
+      const nextPayload = applyLocationSelectionToPayload(
+        heldSubmission.payload,
+        selection,
+        true
+      );
+      isPickingLocationForSubmitRef.current = false;
+      setIsPickingLocationForSubmit(false);
+      setHeldSubmission(null);
+      void executeSubmitAnalyze(nextPayload);
+    }
+  };
 
   const handleTriggerDemoScenario = (sampleText: string) => {
     setIsDemoModalOpen(false);
     setCitizenTab('speak');
     triggerTtsWarmup();
     window.scrollTo({ top: 0, behavior: 'smooth' });
-    void handleSubmitAnalyze({
+    void executeSubmitAnalyze({
       text: sampleText,
       photoDataUrl: draftPhotoUrls[0] ?? null,
       photoDataUrls: draftPhotoUrls,
@@ -469,8 +614,8 @@ export default function App() {
 
   const handleRetryAnalyze = useCallback(async () => {
     if (!pendingPayloadRef.current || isAnalyzing) return;
-    await handleSubmitAnalyze(pendingPayloadRef.current);
-  }, [handleSubmitAnalyze, isAnalyzing]);
+    await executeSubmitAnalyze(pendingPayloadRef.current);
+  }, [executeSubmitAnalyze, isAnalyzing]);
 
   const handleDismissResult = () => {
     speechRequestSeqRef.current += 1;
@@ -648,28 +793,6 @@ export default function App() {
       );
     },
     [applyServerState, deviceId]
-  );
-
-  // Citizen delete of their own report (authorized by deviceId on backend)
-  const handleCitizenDeleteReport = useCallback(
-    async (reportId: string) => {
-      const res = await deleteCitizenReport(reportId, deviceId);
-      applyServerState(res.state);
-      const updatedMyIds = removeMyReportId(reportId);
-      setMyReportIds(updatedMyIds);
-      setConfirmedIds((prev) => {
-        const next = prev.filter((id) => id !== reportId);
-        saveConfirmedIds(next);
-        return next;
-      });
-      if (focusedReportId === reportId) {
-        setFocusedReportId(null);
-      }
-      setLastResult((prev) =>
-        prev && prev.report && prev.report.id === reportId ? null : prev
-      );
-    },
-    [applyServerState, deviceId, focusedReportId]
   );
 
   // Impact -> 1-tap Report jumps to Speak, scrolls to top, auto-sets LGA, shows Linked banner
@@ -943,16 +1066,6 @@ export default function App() {
     applyServerState(res.state);
   };
 
-  const handleAgencyDeleteReport = async (reportId: string) => {
-    const res = await deleteAgencyReport(reportId);
-    applyServerState(res.state);
-  };
-
-  const handleDeleteFlagged = async (flaggedId: string) => {
-    const res = await deleteFlaggedLog(flaggedId);
-    applyServerState(res.state);
-  };
-
   const handleCreateProject = async (payload: CreateProjectPayload) => {
     const res = await createAgencyProject(payload);
     applyServerState(res.state);
@@ -984,6 +1097,10 @@ export default function App() {
       setConfirmedIds([]);
       setConfirmedProjectIds([]);
       setDraftPhotoUrls([]);
+      setSavedVoiceDraft(null);
+      setHeldSubmission(null);
+      setIsLocationConfirmOpen(false);
+      setIsPickingLocationForSubmit(false);
       setLastResult(null);
       setAnalyzeError(null);
       setFocusedReportId(null);
@@ -1012,8 +1129,6 @@ export default function App() {
         isResetting={isResetting}
         onNavigateCitizen={() => navigateTo('citizen')}
         onUpdateReport={handleAgencyUpdate}
-        onDeleteReport={handleAgencyDeleteReport}
-        onDeleteFlagged={handleDeleteFlagged}
         onCreateProject={handleCreateProject}
         onUpdateProject={handleUpdateProject}
         onDeleteProject={handleDeleteProject}
@@ -1078,11 +1193,14 @@ export default function App() {
                 setDraftPhotoUrls((prev) => prev.filter((_, i) => i !== idx))
               }
               onClearLinkedProject={() => setLinkedProject(null)}
-              onSubmitAnalyze={handleSubmitAnalyze}
+              onSubmitAnalyze={handleRequestSubmitAnalyze}
+              clearTypedTextSignal={clearTypedTextSignal}
+              hasSavedVoiceDraft={savedVoiceDraft !== null}
+              onSendSavedVoiceDraft={handleSendSavedVoiceDraft}
+              onDiscardSavedVoiceDraft={() => setSavedVoiceDraft(null)}
               onRetryAnalyze={handleRetryAnalyze}
               onDismissResult={handleDismissResult}
               onEditReport={handleCitizenEditReport}
-              onDeleteReport={handleCitizenDeleteReport}
               onToggleConfirm={handleToggleConfirm}
               onSelectSpeakResultLanguage={(lang, editedOverride) =>
                 void handleSelectSpeakResultLanguage(lang, editedOverride)
@@ -1156,7 +1274,6 @@ export default function App() {
               }
               onStopSpeakReport={resetAllAudioStates}
               onEditReport={handleCitizenEditReport}
-              onDeleteReport={handleCitizenDeleteReport}
               onOpenLinkedProject={handleOpenLinkedProject}
               onGoToSpeak={() => setCitizenTab('speak')}
             />
@@ -1193,6 +1310,20 @@ export default function App() {
           />
         )}
 
+        <LocationConfirmModal
+          isOpen={isLocationConfirmOpen && heldSubmission !== null}
+          currentLocationLabel={formatLgaWithArea(
+            selectedLga,
+            landmark.trim() ||
+              detectNearestKwaraArea(coords.lat, coords.lng, selectedLga)
+          )}
+          draftKind={heldSubmission?.kind ?? 'text'}
+          draftPreviewText={heldSubmission?.payload.text ?? null}
+          onConfirmHere={handleConfirmLocationHere}
+          onPickDifferentLocation={handlePickDifferentLocationForSubmit}
+          onCancel={handleCancelLocationConfirm}
+        />
+
         <LgaModal
           isOpen={isLgaModalOpen}
           selectedLga={selectedLga}
@@ -1200,12 +1331,30 @@ export default function App() {
           landmark={landmark}
           locationSource={locationSource}
           gpsStatus={gpsStatus}
+          confirmActionLabel={
+            isPickingLocationForSubmit ? 'Pin & Submit' : 'Confirm'
+          }
           onConfirmLocation={handleConfirmPinnedLocation}
           onRetryGps={() => {
             detectGpsLga(true);
             setIsLgaModalOpen(false);
+            if (isPickingLocationForSubmitRef.current) {
+              isPickingLocationForSubmitRef.current = false;
+              setIsPickingLocationForSubmit(false);
+              setIsLocationConfirmOpen(true);
+            }
           }}
-          onClose={() => setIsLgaModalOpen(false)}
+          onClose={() => {
+            setIsLgaModalOpen(false);
+            if (isPickingLocationForSubmitRef.current) {
+              isPickingLocationForSubmitRef.current = false;
+              setIsPickingLocationForSubmit(false);
+              if (heldSubmission?.kind === 'voice') {
+                setSavedVoiceDraft(heldSubmission.payload);
+              }
+              setHeldSubmission(null);
+            }
+          }}
         />
 
         <LiveCameraModal

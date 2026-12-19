@@ -21,6 +21,7 @@ import type {
   ProjectSector,
   ProjectStatus,
   ProjectTimeline,
+  ReportLocationSource,
   ReportStatus,
 } from './src/shared/types.ts';
 import {
@@ -176,6 +177,12 @@ app.post('/api/analyze', async (req, res) => {
       typeof body.landmark === 'string' && body.landmark.trim()
         ? body.landmark.trim().slice(0, 80)
         : null;
+    const areaLabel =
+      typeof body.areaLabel === 'string' && body.areaLabel.trim()
+        ? body.areaLabel.trim().slice(0, 80)
+        : landmark;
+    const locationSource: ReportLocationSource =
+      body.locationSource === 'Pinned on Map' ? 'Pinned on Map' : 'Current GPS';
 
     const stateSnapshot = sharedStore.getState();
     const linkedProject = linkedProjectId
@@ -189,7 +196,7 @@ app.post('/api/analyze', async (req, res) => {
       photoDataUrl: rawPhotos[0] ?? null,
       photoDataUrls: rawPhotos,
       detectedLga: lga,
-      landmark,
+      landmark: areaLabel,
       linkedProjectTitle: linkedProject
         ? `${linkedProject.id}: ${linkedProject.title} (${linkedProject.lga})`
         : null,
@@ -205,6 +212,8 @@ app.post('/api/analyze', async (req, res) => {
       lat,
       lng,
       landmark,
+      areaLabel,
+      locationSource,
     });
 
     res.json({
@@ -526,55 +535,16 @@ app.patch('/api/reports/:id', (req, res) => {
   });
 });
 
-// Delete a report: Citizen (deviceId verified server-side) OR Agency portal
-app.delete('/api/reports/:id', (req, res) => {
-  const reportId = req.params.id;
-  const body = (req.body || {}) as Record<string, unknown>;
-  const roleHeader = req.get('x-kwaratrack-role');
-  const isAgency =
-    roleHeader === 'agency' ||
-    req.query.role === 'agency' ||
-    body.role === 'agency';
-
-  const rawDeviceId =
-    (typeof body.deviceId === 'string' && body.deviceId.trim()) ||
-    (typeof req.query.deviceId === 'string' && req.query.deviceId.trim()) ||
-    req.get('x-device-id') ||
-    null;
-
-  const outcome = sharedStore.deleteReport(reportId, {
-    isAgency,
-    deviceId: rawDeviceId ? rawDeviceId.slice(0, 64) : null,
-  });
-
-  if (outcome.status === 'not_found') {
-    res.status(404).json({ error: 'Report not found.' });
-    return;
-  }
-  if (outcome.status === 'forbidden') {
-    res.status(403).json({
-      error: 'Only the device that submitted this report can delete it.',
-    });
-    return;
-  }
-
-  res.json({
-    deletedId: reportId.trim().toUpperCase(),
-    state: sharedStore.getState(),
+// Immutable Public Record: Reports and Flagged Audit Logs cannot be deleted by anyone
+app.delete('/api/reports/:id', (_req, res) => {
+  res.status(405).json({
+    error: 'Reports are immutable public records and cannot be deleted.',
   });
 });
 
-// Agency deletes a flagged unconstructive log entry
-app.delete('/api/flagged/:id', (req, res) => {
-  const flaggedId = req.params.id;
-  const deleted = sharedStore.deleteFlaggedLog(flaggedId);
-  if (!deleted) {
-    res.status(404).json({ error: 'Flagged log entry not found.' });
-    return;
-  }
-  res.json({
-    deletedId: flaggedId.trim().toUpperCase(),
-    state: sharedStore.getState(),
+app.delete('/api/flagged/:id', (_req, res) => {
+  res.status(405).json({
+    error: 'Flagged audit records are immutable and cannot be deleted.',
   });
 });
 

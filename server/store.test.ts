@@ -308,8 +308,12 @@ test('CivicStore blocks self-confirmations on creator deviceId and authorizes ci
   }
 });
 
-test('CivicStore enforces ownership on deleteReport, supports Agency delete for reports/flagged/projects, multi-photo replace, and 1-per-device Confirm Progress', () => {
+test('CivicStore enforces immutable public record (no report/flagged deletes), persists exact GPS/Map Pin metadata without photos, supports multi-photo replace, 1-per-device Confirm Progress, and project delete', () => {
   const store = new CivicStore();
+
+  // Immutable public record: no delete methods exist for reports or flagged logs
+  assert.equal('deleteReport' in store, false);
+  assert.equal('deleteFlaggedLog' in store, false);
 
   const photoA = 'data:image/jpeg;base64,AAAA';
   const photoB = 'data:image/jpeg;base64,BBBB';
@@ -333,6 +337,10 @@ test('CivicStore enforces ownership on deleteReport, supports Agency delete for 
     {
       deviceId: 'dev_creator_77',
       photoDataUrls: [photoA, photoB],
+      lat: 8.46825,
+      lng: 4.53112,
+      areaLabel: 'Asa Dam Junction',
+      locationSource: 'Current GPS',
     }
   );
 
@@ -343,6 +351,41 @@ test('CivicStore enforces ownership on deleteReport, supports Agency delete for 
     created.report?.photo_reason,
     'Photo appears to show an indoor ceiling rather than a road culvert.'
   );
+  assert.equal(created.report?.lat, 8.46825);
+  assert.equal(created.report?.lng, 4.53112);
+  assert.equal(created.report?.area_label, 'Asa Dam Junction');
+  assert.equal(created.report?.location_source, 'Current GPS');
+
+  // No-photo report still persists exact map pin coordinates, area label, and Pinned on Map source
+  const noPhotoPinned = store.applyTriageResult(
+    {
+      classification: 'Constructive',
+      intent: 'REPORT_ISSUE',
+      detected_lga: 'Offa',
+      detected_language: 'Yoruba',
+      transcript: 'Oju ona Olofa Way ni ihò nla.',
+      formal_summary: 'Deep pothole reported along Olofa Way in Offa.',
+      photo_verification: 'No Photo',
+      photo_reason: null,
+      urgency: 'Medium',
+      assigned_agency: 'Ministry of Works & Transport',
+      matched_existing_issue_id: null,
+      citizen_reply: 'A ti gba iroyin yin.',
+    },
+    {
+      deviceId: 'dev_pin_88',
+      lat: 8.14921,
+      lng: 4.71834,
+      areaLabel: 'Olofa Way Roundabout',
+      locationSource: 'Pinned on Map',
+    }
+  );
+  assert.equal(noPhotoPinned.report?.id, 'KWT-106');
+  assert.equal(noPhotoPinned.report?.photo_data_urls?.length ?? 0, 0);
+  assert.equal(noPhotoPinned.report?.lat, 8.14921);
+  assert.equal(noPhotoPinned.report?.lng, 4.71834);
+  assert.equal(noPhotoPinned.report?.area_label, 'Olofa Way Roundabout');
+  assert.equal(noPhotoPinned.report?.location_source, 'Pinned on Map');
 
   // Replace photo clears mismatch when AI verifies Matched
   const replaced = store.attachVerifiedPhoto(
@@ -359,24 +402,9 @@ test('CivicStore enforces ownership on deleteReport, supports Agency delete for 
     'Photo clearly shows blocked concrete drainage along Asa Dam.'
   );
 
-  // Wrong citizen device cannot delete KWT-105
-  assert.equal(
-    store.deleteReport('KWT-105', { deviceId: 'dev_intruder' }).status,
-    'forbidden'
-  );
-  // Creator device can delete KWT-105
-  assert.equal(
-    store.deleteReport('KWT-105', { deviceId: 'dev_creator_77' }).status,
-    'ok'
-  );
-  assert.equal(store.getReportById('KWT-105'), undefined);
-
-  // Agency can delete any seeded report, flagged log, and project
-  assert.equal(store.deleteReport('KWT-104', { isAgency: true }).status, 'ok');
-  assert.equal(store.getReportById('KWT-104'), undefined);
-
-  assert.equal(store.deleteFlaggedLog('KWT-F01'), true);
-  assert.equal(store.getState().flaggedLogs.length, 0);
+  // Seeded reports and flagged logs remain intact in the permanent audit trail
+  assert.ok(store.getReportById('KWT-104'));
+  assert.equal(store.getState().flaggedLogs.length, 1);
 
   // 1-per-device Confirm Progress on project PRJ-01
   const initialCount = store.getProjectById('PRJ-01')?.progress_confirmations ?? 0;
@@ -392,7 +420,7 @@ test('CivicStore enforces ownership on deleteReport, supports Agency delete for 
   assert.equal(undoConfirm?.already_confirmed, false);
   assert.equal(undoConfirm?.project.progress_confirmations, initialCount);
 
-  // Delete project removes it cleanly
+  // Delete project removes it cleanly (MDA project management only)
   assert.equal(store.deleteProject('PRJ-08'), true);
   assert.equal(store.getProjectById('PRJ-08'), undefined);
 });

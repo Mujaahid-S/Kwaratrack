@@ -5,7 +5,6 @@ import {
   Mic,
   Pencil,
   Search,
-  Trash2,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import {
@@ -26,6 +25,7 @@ import {
   type CardDisplayLanguage,
   CardLanguageToggle,
 } from './CardLanguageToggle.tsx';
+import { ExactLocationPinCard } from './ExactLocationPinCard.tsx';
 import { LinkedProjectBadge } from './LinkedProjectBadge.tsx';
 import { ListenLanguageButton } from './ListenLanguageButton.tsx';
 
@@ -53,7 +53,6 @@ interface MyReportsTabProps {
   ) => void;
   onStopSpeakReport: () => void;
   onEditReport: (reportId: string, nextSummary: string) => Promise<void>;
-  onDeleteReport: (reportId: string) => Promise<void>;
   onOpenLinkedProject: (projectId: string) => void;
   onGoToSpeak: () => void;
 }
@@ -72,7 +71,6 @@ export function MyReportsTab({
   onSpeakReportInLanguage,
   onStopSpeakReport,
   onEditReport,
-  onDeleteReport,
   onOpenLinkedProject,
   onGoToSpeak,
 }: MyReportsTabProps) {
@@ -84,9 +82,6 @@ export function MyReportsTab({
   const [editDraft, setEditDraft] = useState('');
   const [isSavingEdit, setIsSavingEdit] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
-
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [deletingReportId, setDeletingReportId] = useState<string | null>(null);
 
   const [cardLangs, setCardLangs] = useState<
     Record<string, CardDisplayLanguage>
@@ -150,20 +145,6 @@ export function MyReportsTab({
       setEditError('Could not save your update. Please try again.');
     } finally {
       setIsSavingEdit(false);
-    }
-  };
-
-  const handleConfirmDelete = async (reportId: string) => {
-    setDeletingReportId(reportId);
-    try {
-      await onDeleteReport(reportId);
-      if (lookedUpId === reportId) {
-        setLookedUpId(null);
-        setLookupInput('');
-      }
-    } finally {
-      setDeletingReportId(null);
-      setConfirmDeleteId(null);
     }
   };
 
@@ -313,8 +294,6 @@ export function MyReportsTab({
               report.createdByDeviceId && report.createdByDeviceId === deviceId
             );
             const isEditingThis = editingReportId === report.id;
-            const isConfirmingDelete = confirmDeleteId === report.id;
-            const isDeletingThis = deletingReportId === report.id;
             const selectedCardLang = cardLangs[report.id] || 'original';
             const cardSummaryText =
               selectedCardLang === 'original'
@@ -376,7 +355,7 @@ export function MyReportsTab({
                   />
                 )}
 
-                {/* Own-report Edit / Delete action strip */}
+                {/* Own-report Edit action strip (reports are immutable public records) */}
                 {canEdit && !isEditingThis && (
                   <div className="flex items-center justify-between gap-2 pt-0.5">
                     <button
@@ -387,7 +366,6 @@ export function MyReportsTab({
                           report.display_summary || report.formal_summary
                         );
                         setEditError(null);
-                        setConfirmDeleteId(null);
                       }}
                       aria-label={`Edit report ${report.id}`}
                       className="min-h-[42px] px-3 rounded-xl border border-slate-200/85 bg-white hover:bg-emerald-50 hover:border-emerald-200 text-slate-700 hover:text-[#047857] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors duration-150 ease-out cursor-pointer"
@@ -395,42 +373,6 @@ export function MyReportsTab({
                       <Pencil className="w-3.5 h-3.5" strokeWidth={1.9} aria-hidden="true" />
                       <span>Edit Summary</span>
                     </button>
-
-                    {isConfirmingDelete ? (
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          disabled={isDeletingThis}
-                          onClick={() => void handleConfirmDelete(report.id)}
-                          className="min-h-[42px] px-3 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors duration-150 ease-out cursor-pointer disabled:opacity-60"
-                        >
-                          {isDeletingThis ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                          ) : (
-                            <Trash2 className="w-3.5 h-3.5" strokeWidth={1.9} aria-hidden="true" />
-                          )}
-                          <span>Confirm Delete</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isDeletingThis}
-                          onClick={() => setConfirmDeleteId(null)}
-                          className="min-h-[42px] px-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteId(report.id)}
-                        aria-label={`Delete report ${report.id}`}
-                        className="min-h-[42px] px-3 rounded-xl border border-slate-200/85 bg-white hover:bg-red-50 hover:border-red-200 text-slate-500 hover:text-red-600 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors duration-150 ease-out cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" strokeWidth={1.9} aria-hidden="true" />
-                        <span>Delete</span>
-                      </button>
-                    )}
                   </div>
                 )}
 
@@ -578,6 +520,19 @@ export function MyReportsTab({
                       'Awaiting official agency comment. Live updates will appear here as soon as the agency responds.'}
                   </p>
                 </div>
+
+                {/* Exact Location Pin Card (always available even without a photo) */}
+                <ExactLocationPinCard
+                  lga={report.lga}
+                  lat={report.lat}
+                  lng={report.lng}
+                  areaLabel={report.area_label}
+                  landmark={report.landmark}
+                  locationSource={report.location_source}
+                  collapsible
+                  defaultExpanded={photoUrls.length === 0}
+                  mapHeightClass="h-36"
+                />
 
                 {/* Stamped Photo Proof (1-3 photos) + Photo Mismatch Reason */}
                 {photoUrls.length > 0 && (

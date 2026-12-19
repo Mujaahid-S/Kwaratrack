@@ -28,6 +28,7 @@ interface LgaModalProps {
   landmark: string;
   locationSource: LocationSource;
   gpsStatus: 'idle' | 'detecting' | 'detected' | 'fallback';
+  confirmActionLabel?: string;
   onConfirmLocation: (selection: PinnedLocationSelection) => void;
   onRetryGps: () => void;
   onClose: () => void;
@@ -54,6 +55,7 @@ export function LgaModal({
   landmark,
   locationSource,
   gpsStatus,
+  confirmActionLabel = 'Confirm',
   onConfirmLocation,
   onRetryGps,
   onClose,
@@ -306,7 +308,7 @@ export function LgaModal({
           >
             <MapPin className="w-4 h-4 shrink-0" aria-hidden="true" />
             <span className="truncate">
-              Confirm ·{' '}
+              {confirmActionLabel} ·{' '}
               {formatLgaWithArea(
                 draftLga,
                 draftLandmark.trim() ||

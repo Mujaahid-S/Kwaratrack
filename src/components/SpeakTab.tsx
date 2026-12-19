@@ -74,11 +74,16 @@ interface SpeakTabProps {
   onOpenCameraForDraft: () => void;
   onRemoveDraftPhoto: (index: number) => void;
   onClearLinkedProject: () => void;
-  onSubmitAnalyze: (payload: AnalyzeRequestPayload) => Promise<boolean>;
+  onSubmitAnalyze: (
+    payload: AnalyzeRequestPayload
+  ) => Promise<'submitted' | 'held' | 'failed'>;
+  clearTypedTextSignal?: number;
+  hasSavedVoiceDraft?: boolean;
+  onSendSavedVoiceDraft?: () => void;
+  onDiscardSavedVoiceDraft?: () => void;
   onRetryAnalyze: () => Promise<void>;
   onDismissResult: () => void;
   onEditReport: (reportId: string, nextSummary: string) => Promise<void>;
-  onDeleteReport: (reportId: string) => Promise<void>;
   onToggleConfirm: (reportId: string) => void;
   onSelectSpeakResultLanguage: (
     lang: GuideLanguageCode,
@@ -123,10 +128,13 @@ export function SpeakTab({
   onRemoveDraftPhoto,
   onClearLinkedProject,
   onSubmitAnalyze,
+  clearTypedTextSignal = 0,
+  hasSavedVoiceDraft = false,
+  onSendSavedVoiceDraft,
+  onDiscardSavedVoiceDraft,
   onRetryAnalyze,
   onDismissResult,
   onEditReport,
-  onDeleteReport,
   onToggleConfirm,
   onSelectSpeakResultLanguage,
   onStopSpeakResult,
@@ -185,6 +193,12 @@ export function SpeakTab({
     }, 900);
     return () => window.clearTimeout(stageTimer);
   }, [isBusySubmitting]);
+
+  useEffect(() => {
+    if (clearTypedTextSignal > 0) {
+      setTypedText('');
+    }
+  }, [clearTypedTextSignal]);
 
   useEffect(() => {
     if (lastResult && resultAnchorRef.current) {
@@ -285,6 +299,7 @@ export function SpeakTab({
       return;
     }
     setMicError(null);
+    onDiscardSavedVoiceDraft?.();
 
     // Silently wake up 9jaLingo TTS container in the background while the citizen speaks
     triggerTtsWarmup();
@@ -313,7 +328,7 @@ export function SpeakTab({
         'Microphone access was denied or unavailable. Allow mic access and tap Retry, or type your report below.'
       );
     }
-  }, [isBusySubmitting, stopRecordingAndSend]);
+  }, [isBusySubmitting, onDiscardSavedVoiceDraft, stopRecordingAndSend]);
 
   useEffect(() => {
     return () => {
@@ -346,7 +361,7 @@ export function SpeakTab({
     // Silently wake up 9jaLingo TTS container in the background on typed submission
     triggerTtsWarmup();
 
-    const succeeded = await onSubmitAnalyze({
+    const outcome = await onSubmitAnalyze({
       text: cleaned,
       photoDataUrl: validDraftPhotos[0] ?? null,
       photoDataUrls: validDraftPhotos,
@@ -354,7 +369,7 @@ export function SpeakTab({
       linkedProjectId: linkedProject?.id ?? null,
       reporterName: getReporterName(),
     });
-    if (succeeded) {
+    if (outcome === 'submitted') {
       setTypedText('');
     }
   };
@@ -696,6 +711,43 @@ export function SpeakTab({
           </div>
         )}
 
+        {/* Preserved Voice Draft Banner when citizen cancelled Location Confirm */}
+        {hasSavedVoiceDraft && !isRecording && !isBusySubmitting && (
+          <div
+            role="status"
+            className="rounded-xl bg-emerald-50/90 border border-emerald-200 px-3.5 py-2.5 flex items-center justify-between gap-2.5"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <Mic
+                className="w-4 h-4 text-[#047857] shrink-0"
+                strokeWidth={2}
+                aria-hidden="true"
+              />
+              <span className="text-xs font-semibold text-emerald-950 truncate">
+                Voice recording saved
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => onSendSavedVoiceDraft?.()}
+                className="min-h-[38px] px-3 rounded-lg bg-[#047857] hover:bg-[#065F46] text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap active:scale-[0.97] transition-[transform,background-color] duration-150 ease-out cursor-pointer"
+              >
+                <Send className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
+                <span>Send Voice</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onDiscardSavedVoiceDraft?.()}
+                aria-label="Discard saved voice recording"
+                className="min-h-[38px] min-w-[38px] rounded-lg text-emerald-800 hover:bg-emerald-100 flex items-center justify-center cursor-pointer transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Direct Inline Report Input + Send Icon Button (16px prevents mobile zoom) */}
         <form
           onSubmit={handleTypedSubmit}
@@ -809,7 +861,6 @@ export function SpeakTab({
             onSelectSpeakLanguage={onSelectSpeakResultLanguage}
             onStopSpeak={onStopSpeakResult}
             onEditReport={onEditReport}
-            onDeleteReport={onDeleteReport}
             onAddPhotoProof={onAddPhotoProofToReport}
             onReplacePhotoProof={onReplacePhotoProofOnReport}
             onRetryPhotoProof={onRetryPhotoProof}

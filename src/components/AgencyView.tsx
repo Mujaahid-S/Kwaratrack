@@ -7,12 +7,12 @@ import {
   ChevronDown,
   FolderKanban,
   Inbox,
+  Plus,
   RotateCcw,
   Send,
   ShieldAlert,
   ShieldCheck,
   ThumbsUp,
-  Trash2,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { KWARA_LGAS, KWARA_MDAS } from '../shared/kwaraData.ts';
@@ -30,7 +30,7 @@ import type {
 } from '../shared/types.ts';
 import { handleMobileInputFocus } from '../utils/mobileKeyboard.ts';
 import { AgencyProjectsManager } from './AgencyProjectsManager.tsx';
-import { KwaraPinPreview } from './KwaraPinPreview.tsx';
+import { ExactLocationPinCard } from './ExactLocationPinCard.tsx';
 import { LinkedProjectBadge } from './LinkedProjectBadge.tsx';
 
 type AgencyTab = 'queue' | 'projects' | 'flagged';
@@ -47,8 +47,6 @@ interface AgencyViewProps {
     reportId: string,
     patch: { status?: ReportStatus; official_reply?: string | null }
   ) => Promise<void>;
-  onDeleteReport: (reportId: string) => Promise<void>;
-  onDeleteFlagged: (flaggedId: string) => Promise<void>;
   onCreateProject: (payload: CreateProjectPayload) => Promise<void>;
   onUpdateProject: (
     projectId: string,
@@ -80,8 +78,6 @@ export function AgencyView({
   isResetting,
   onNavigateCitizen,
   onUpdateReport,
-  onDeleteReport,
-  onDeleteFlagged,
   onCreateProject,
   onUpdateProject,
   onDeleteProject,
@@ -92,14 +88,9 @@ export function AgencyView({
   const [selectedLga, setSelectedLga] = useState<'All' | KwaraLga>('All');
   const [selectedReportId, setSelectedReportId] = useState<string | null>(null);
   const [focusedProjectId, setFocusedProjectId] = useState<string | null>(null);
+  const [openNewProjectSignal, setOpenNewProjectSignal] = useState(0);
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
-  const [confirmDeleteReportId, setConfirmDeleteReportId] = useState<string | null>(
-    null
-  );
-  const [confirmDeleteFlaggedId, setConfirmDeleteFlaggedId] = useState<
-    string | null
-  >(null);
   const [savedNotice, setSavedNotice] = useState<{
     id: string;
     message: string;
@@ -171,24 +162,9 @@ export function AgencyView({
     }
   };
 
-  const handleDeleteActiveReport = async (reportId: string) => {
-    setSavingId(reportId);
-    try {
-      await onDeleteReport(reportId);
-      setConfirmDeleteReportId(null);
-    } finally {
-      setSavingId(null);
-    }
-  };
-
-  const handleDeleteFlaggedEntry = async (flaggedId: string) => {
-    setSavingId(flaggedId);
-    try {
-      await onDeleteFlagged(flaggedId);
-      setConfirmDeleteFlaggedId(null);
-    } finally {
-      setSavingId(null);
-    }
+  const handleOpenNewProject = () => {
+    setActiveTab('projects');
+    setOpenNewProjectSignal((prev) => prev + 1);
   };
 
   const activePhotos = activeReport ? getReportPhotoUrls(activeReport) : [];
@@ -199,7 +175,7 @@ export function AgencyView({
     <div className="min-h-screen w-full bg-[#F7F8FA] text-slate-900 overflow-x-clip">
       {/* Sticky Top Bar */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200/80">
-        <div className="max-w-6xl mx-auto px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="w-full max-w-6xl mx-auto px-4 md:px-8 py-3.5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3 min-w-0">
             <div className="flex items-center gap-2.5">
               <span
@@ -222,7 +198,16 @@ export function AgencyView({
             </span>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleOpenNewProject}
+              className="min-h-[40px] px-3.5 rounded-xl bg-[#047857] hover:bg-[#065F46] text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-[0_1px_3px_rgba(4,120,87,0.22)] transition-[transform,background-color] duration-150 ease-out active:scale-[0.97] cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-3.5 h-3.5" strokeWidth={2.3} aria-hidden="true" />
+              <span>New Project</span>
+            </button>
+
             <a
               href="/"
               onClick={(e) => {
@@ -242,18 +227,18 @@ export function AgencyView({
               className="min-h-[40px] px-3.5 rounded-xl border border-slate-200/90 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-600 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-[transform,background-color] duration-150 ease-out active:scale-[0.97] whitespace-nowrap"
             >
               <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Reset</span>
+              <span>Reset Demo</span>
             </button>
           </div>
         </div>
       </header>
 
       {/* Main Executive GovTech Dashboard */}
-      <main className="max-w-6xl mx-auto px-6 pt-6 pb-28 space-y-6">
+      <main className="w-full max-w-6xl mx-auto px-4 md:px-8 py-6 pb-28 space-y-6">
         {/* Top 4-Card KPI Strip */}
         <section
           aria-label="Agency executive summary"
-          className="grid grid-cols-2 lg:grid-cols-4 gap-4"
+          className="grid grid-cols-2 md:grid-cols-4 gap-4"
         >
           <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)] p-5 flex flex-col justify-between gap-2">
             <span className="text-xs font-semibold text-slate-500">
@@ -380,9 +365,9 @@ export function AgencyView({
 
         {/* TAB 1: TRIAGE QUEUE (2-Column Master-Detail on Desktop) */}
         {activeTab === 'queue' && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* Left Master Column (lg:col-span-5): MDA/LGA Filters + Compact Clickable Report Rows */}
-            <aside className="lg:col-span-5 space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
+            {/* Left Master Column (md:col-span-5): MDA/LGA Filters + Compact Clickable Report Rows */}
+            <aside className="md:col-span-5 space-y-4">
               <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)] p-4 space-y-3">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div>
@@ -541,10 +526,10 @@ export function AgencyView({
               )}
             </aside>
 
-            {/* Right Detail Inspector Column (lg:col-span-7) */}
+            {/* Right Detail Inspector Column (md:col-span-7) */}
             <section
               aria-label="Selected report inspector"
-              className="lg:col-span-7 lg:sticky lg:top-24"
+              className="md:col-span-7 md:sticky md:top-24"
             >
               {!activeReport ? (
                 <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)] p-10 text-center text-sm text-slate-500">
@@ -623,13 +608,15 @@ export function AgencyView({
                     </p>
                   </div>
 
-                  {/* Location Pin & Open in Maps */}
-                  <KwaraPinPreview
+                  {/* Exact Location Pin Card (always rendered even without a photo) */}
+                  <ExactLocationPinCard
                     lga={activeReport.lga}
                     lat={activeReport.lat}
                     lng={activeReport.lng}
-                    variant="compact"
-                    linkLabel="Open Location Pin in Maps"
+                    areaLabel={activeReport.area_label}
+                    landmark={activeReport.landmark}
+                    locationSource={activeReport.location_source}
+                    mapHeightClass="h-44"
                   />
 
                   {/* Stamped Photos (1-3) + Photo Match / Mismatch Badge & Reason */}
@@ -821,46 +808,11 @@ export function AgencyView({
                       </p>
                     )}
 
-                    {/* Inline 2-tap Delete Report control */}
-                    <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-3">
-                      <span className="text-[11px] text-slate-400">
-                        Remove duplicate or test report from queue
+                    <div className="pt-3 border-t border-slate-100 flex items-center gap-2 text-[11px] text-slate-400">
+                      <ShieldCheck className="w-3.5 h-3.5 text-[#047857] shrink-0" aria-hidden="true" />
+                      <span>
+                        Immutable public civic record · Retained permanently for audit accountability
                       </span>
-                      {confirmDeleteReportId === activeReport.id ? (
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            disabled={savingId === activeReport.id}
-                            onClick={() =>
-                              void handleDeleteActiveReport(activeReport.id)
-                            }
-                            className="min-h-[36px] px-3 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>Confirm Delete</span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={savingId === activeReport.id}
-                            onClick={() => setConfirmDeleteReportId(null)}
-                            className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
-                          >
-                            Cancel
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setConfirmDeleteReportId(activeReport.id)
-                          }
-                          aria-label={`Delete report ${activeReport.id}`}
-                          className="min-h-[36px] px-3 rounded-lg border border-slate-200/90 bg-white hover:bg-red-50 hover:border-red-200 text-slate-500 hover:text-red-600 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Delete Report</span>
-                        </button>
-                      )}
                     </div>
                   </div>
                 </article>
@@ -875,6 +827,7 @@ export function AgencyView({
             projects={projects}
             reports={reports}
             focusedProjectId={focusedProjectId}
+            openNewProjectSignal={openNewProjectSignal}
             onClearFocusedProject={() => setFocusedProjectId(null)}
             onOpenLinkedReport={(reportId) => {
               setSelectedMda('All');
@@ -910,67 +863,32 @@ export function AgencyView({
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {flaggedLogs.map((entry) => {
-                  const isConfirming = confirmDeleteFlaggedId === entry.id;
-                  return (
-                    <article
-                      key={entry.id}
-                      className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)] p-5 space-y-3"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="text-xs text-slate-500">
-                          <span className="font-mono-data font-semibold text-slate-800">
-                            {entry.id}
-                          </span>{' '}
-                          · {entry.lga} · {entry.detected_language}
-                        </p>
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600">
-                            Unconstructive
-                          </span>
-                          {isConfirming ? (
-                            <div className="flex items-center gap-1">
-                              <button
-                                type="button"
-                                disabled={savingId === entry.id}
-                                onClick={() =>
-                                  void handleDeleteFlaggedEntry(entry.id)
-                                }
-                                className="min-h-[36px] px-2.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-semibold cursor-pointer"
-                              >
-                                Confirm
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteFlaggedId(null)}
-                                className="min-h-[36px] px-2 rounded-lg border border-slate-200 text-[11px] font-semibold text-slate-600 cursor-pointer"
-                              >
-                                Cancel
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteFlaggedId(entry.id)}
-                              aria-label={`Delete flagged entry ${entry.id}`}
-                              className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors duration-150 ease-out cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" strokeWidth={1.9} aria-hidden="true" />
-                            </button>
-                          )}
-                        </div>
-                      </div>
-
-                      <p className="text-sm leading-relaxed text-slate-900 font-medium">
-                        {entry.formal_summary}
+                {flaggedLogs.map((entry) => (
+                  <article
+                    key={entry.id}
+                    className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)] p-5 space-y-3"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs text-slate-500">
+                        <span className="font-mono-data font-semibold text-slate-800">
+                          {entry.id}
+                        </span>{' '}
+                        · {entry.lga} · {entry.detected_language}
                       </p>
+                      <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600">
+                        Unconstructive
+                      </span>
+                    </div>
 
-                      <p className="text-xs leading-relaxed text-slate-500 bg-slate-50 rounded-xl px-4 py-3 border border-slate-200/70 italic">
-                        “{entry.transcript}”
-                      </p>
-                    </article>
-                  );
-                })}
+                    <p className="text-sm leading-relaxed text-slate-900 font-medium">
+                      {entry.formal_summary}
+                    </p>
+
+                    <p className="text-xs leading-relaxed text-slate-500 bg-slate-50 rounded-xl px-4 py-3 border border-slate-200/70 italic">
+                      “{entry.transcript}”
+                    </p>
+                  </article>
+                ))}
               </div>
             )}
           </section>

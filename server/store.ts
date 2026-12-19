@@ -1,6 +1,7 @@
 import {
   SEED_ACHIEVEMENTS,
   SEED_PROJECTS,
+  detectNearestKwaraArea,
   getLgaCoordinates,
 } from '../src/shared/kwaraData.ts';
 import {
@@ -20,6 +21,7 @@ import type {
   KwaraProject,
   MoodCounts,
   PhotoVerificationStatus,
+  ReportLocationSource,
   ReportStatus,
   TriageResult,
   UpdateProjectPayload,
@@ -58,6 +60,9 @@ function createInitialReports(): CivicReport[] {
         'Drainage clearance crew dispatched to Tanke-Oke Odo culvert; desilting is underway.',
       lat: 8.4799,
       lng: 4.6231,
+      landmark: 'Tanke-Oke Odo Culvert',
+      area_label: 'Tanke-Oke Odo Culvert',
+      location_source: 'Current GPS',
       created_at: '2026-12-17T08:30:00.000Z',
       updated_at: '2026-12-18T07:15:00.000Z',
     },
@@ -92,6 +97,9 @@ function createInitialReports(): CivicReport[] {
         'Field technician in Lafiagi has verified the main distribution pipe leak for valve shutoff and repair.',
       lat: 8.8528,
       lng: 5.4164,
+      landmark: 'Lafiagi Central',
+      area_label: 'Lafiagi Central',
+      location_source: 'Pinned on Map',
       created_at: '2026-12-17T11:20:00.000Z',
       updated_at: '2026-12-18T06:40:00.000Z',
     },
@@ -126,6 +134,8 @@ function createInitialReports(): CivicReport[] {
       lat: 8.4966,
       lng: 4.5421,
       landmark: 'Taiwo-Unity Market Junction',
+      area_label: 'Taiwo-Unity Market Junction',
+      location_source: 'Current GPS',
       created_at: '2026-12-17T15:05:00.000Z',
       updated_at: '2026-12-17T15:05:00.000Z',
     },
@@ -160,6 +170,8 @@ function createInitialReports(): CivicReport[] {
       lat: 8.1491,
       lng: 4.7207,
       landmark: 'Owode Market Intersection',
+      area_label: 'Owode Market Intersection',
+      location_source: 'Pinned on Map',
       created_at: '2026-12-18T05:10:00.000Z',
       updated_at: '2026-12-18T05:10:00.000Z',
     },
@@ -508,44 +520,6 @@ export class CivicStore {
     return { ...report };
   }
 
-  deleteReport(
-    id: string,
-    opts: { deviceId?: string | null; isAgency?: boolean } = {}
-  ): { status: 'ok' } | { status: 'not_found' | 'forbidden' } {
-    const normalized = id.trim().toUpperCase();
-    const index = this.reports.findIndex((r) => r.id === normalized);
-    if (index < 0) return { status: 'not_found' };
-
-    const report = this.reports[index];
-    if (!opts.isAgency) {
-      const cleanDevice = normalizeDeviceId(opts.deviceId);
-      if (
-        !cleanDevice ||
-        !report.createdByDeviceId ||
-        report.createdByDeviceId !== cleanDevice
-      ) {
-        return { status: 'forbidden' };
-      }
-    }
-
-    this.reports.splice(index, 1);
-    this.confirmedDevicesByReport.delete(normalized);
-    this.achievements = this.achievements.filter(
-      (a) => a.source_report_id !== normalized
-    );
-    this.lastUpdated = new Date().toISOString();
-    return { status: 'ok' };
-  }
-
-  deleteFlaggedLog(id: string): boolean {
-    const normalized = id.trim().toUpperCase();
-    const index = this.flaggedLogs.findIndex((f) => f.id === normalized);
-    if (index < 0) return false;
-    this.flaggedLogs.splice(index, 1);
-    this.lastUpdated = new Date().toISOString();
-    return true;
-  }
-
   getProjectById(id: string): KwaraProject | undefined {
     const normalized = id.trim().toUpperCase();
     return this.projects.find((p) => p.id === normalized);
@@ -755,6 +729,8 @@ export class CivicStore {
       lat?: number | null;
       lng?: number | null;
       landmark?: string | null;
+      areaLabel?: string | null;
+      locationSource?: ReportLocationSource | null;
     }
   ): {
     report: CivicReport | null;
@@ -885,6 +861,14 @@ export class CivicStore {
         ? opts.landmark.trim().slice(0, 80)
         : null;
 
+    const resolvedAreaLabel =
+      (opts.areaLabel && opts.areaLabel.trim().slice(0, 80)) ||
+      cleanLandmark ||
+      detectNearestKwaraArea(reportLat, reportLng, triage.detected_lga);
+
+    const resolvedLocationSource: ReportLocationSource =
+      opts.locationSource === 'Pinned on Map' ? 'Pinned on Map' : 'Current GPS';
+
     const created: CivicReport = {
       id: reportId,
       lga: triage.detected_lga,
@@ -913,6 +897,8 @@ export class CivicStore {
       lat: reportLat,
       lng: reportLng,
       landmark: cleanLandmark,
+      area_label: resolvedAreaLabel,
+      location_source: resolvedLocationSource,
       createdByDeviceId: cleanDevice,
       created_at: now,
       updated_at: now,
